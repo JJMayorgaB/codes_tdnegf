@@ -53,6 +53,7 @@ TD_STYLE = 'circles'                   # TDNEGF: circulos abiertos (defecto) o l
 N_MARK_T = 70                          # circulos por curva en spins_t_cmp
 N_MARK_W = 90                          # circulos por curva en la PSD (en [0, wmax])
 LS_LLG = dict(ls='-', lw=1.6)          # LLG-Floquet
+YMIN_LOG = 1e-12                       # limite inferior de la PSD en escala log
 
 
 def _save(fig, outdir, name, formats):
@@ -193,9 +194,11 @@ def _panel(ax, curvas, escala, wmax):
     der = [c for c in curvas if escala == 'lin' and c[2] == cy]
     for om, Pw, col, st in izq:
         td_plot(ax, om, Pw, col, N_MARK_W) if st == 'TD' else ax.plot(om, Pw, color=col, zorder=3, **st)
-    for n in (1, 2):
+    for n in range(1, int(wmax) + 1):
         ax.axvline(n, color='0.5', ls=':', lw=1.2, zorder=1)
     _ylim(ax, max(Pw.max() for _, Pw, _, _ in izq), escala)
+    if escala == 'log':
+        ax.set_ylim(bottom=YMIN_LOG)
     ax.set_xlim(0.0, wmax)
     _fmt_axes(ax)
     if escala == 'lin':
@@ -258,7 +261,7 @@ def main():
     ap.add_argument('--tdnegf', default='', help='carpeta de TDNEGF o none (defecto: la de params_llg.txt)')
     ap.add_argument('--last', type=float, default=5.0, help='periodos finales en spins_t_cmp')
     ap.add_argument('--psd-periods', type=float, default=10.0, help='periodos finales para la PSD')
-    ap.add_argument('--wmax', type=float, default=3.0, help='omega/Omega maximo de la PSD')
+    ap.add_argument('--wmax', type=float, default=5.0, help='omega/Omega maximo de la PSD')
     ap.add_argument('--pad', type=int, default=8, help='relleno con ceros de la PSD (solo dibujo)')
     ap.add_argument('--formats', default='jpg,svg,pdf')
     ap.add_argument('--td-style', choices=['circles', 'dashed'], default='circles',

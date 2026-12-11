@@ -16,7 +16,7 @@ izquierda en el tiempo y derecha en frecuencia:
         dos simulaciones (misma definicion que psd_setup.py, ventana de Hann), escala log desde --ymin,
         ticks en 10^{-2n}
 TDNEGF+LLG en circulos abiertos, eLLG en linea continua. K solo va en el nombre del archivo:
-    anisotropy_output/F<a>-<b>/<tag>/figures/M_psd_<a>-<b>_cmp_K_<K>.{jpg,svg,pdf}
+    anisotropy_output/F<a>-<b>/<tag>/K_<K>/figures/M_psd_<a>-<b>_cmp_K_<K>.{jpg,svg,pdf}
 
 Uso (desde LLG_equation):
     python plot_aniso_cmp.py --tag setup2_gso0p1_jsd0p2_th10deg_Om0p005 --sites 1,2 --K 5e-3
@@ -34,11 +34,11 @@ import matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 from matplotlib.lines import Line2D
-from matplotlib.ticker import FixedLocator, FuncFormatter, NullLocator
+from matplotlib.ticker import FixedLocator, MaxNLocator, NullLocator
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-from plot_llg_two_moments import COMP, TLAB, WLAB, SPIN_COLORS, _fmt_axes, psd   # noqa: E402
+from plot_llg_two_moments import COMP, TLAB, WLAB, SPIN_COLORS, _fmt_axes, _sci_yaxis, psd   # noqa: E402
 from plot_bond_current_llg import FF                                             # noqa: E402
 
 TD_ANISO_ROOT = os.path.join(HERE, '..', '..', 'two_oscillators_setup', 'y_precession', 'anisotropy_output', 'DFF')
@@ -56,11 +56,11 @@ def klabel(K):
     return ('+' if K > 0 else '-') + ms + 'e' + str(e)
 
 
-def leer_llg(llgdir, tag, a, b, lab):
+def leer_llg(llgdir, tag, a, b, lab, con_td=True):
     txt = open(os.path.join(llgdir, 'params_llg.txt'), encoding='utf-8').read()
     num = lambda k: float(re.search(r'(?<![\w])' + k + r'\s*=\s*([-+0-9.eE]+)', txt).group(1))
     td = re.search(r'tdnegf = (.*)', txt).group(1).strip()
-    if 'anisotropy_output' not in td:
+    if con_td and 'anisotropy_output' not in td:
         raise SystemExit(f'{llgdir}: la eLLG partio de {td}, que no es la corrida de TDNEGF con anisotropia; '
                          'relanzala con run_llg_aniso.sh (TD_ANISO=1)')
     if not os.path.isdir(td):
@@ -120,60 +120,80 @@ def main():
                     help='relleno con ceros de la PSD (1: sin relleno; la ventana es un numero entero de periodos y los\n'
                          'armonicos caen en los bins, sin lobulos laterales que ensucien la escala log)')
     ap.add_argument('--keep-dc', action='store_true', help='no restar la media antes de la PSD')
+    ap.add_argument('--no-td', action='store_true',
+                    help='solo la eLLG (prueba de la figura sin la corrida de TDNEGF con anisotropia)')
     ap.add_argument('--formats', default='jpg,svg,pdf')
     args = ap.parse_args()
     formats = [f.strip() for f in args.formats.split(',') if f.strip()]
     a, b = (int(s) for s in args.sites.split(','))
     lab = klabel(args.K)
     llgdir = os.path.join(HERE, 'anisotropy_output', f'F{a}-{b}', args.tag, f'K_{lab}')
-    p = leer_llg(llgdir, args.tag, a, b, lab)
+    con_td = not args.no_td
+    p = leer_llg(llgdir, args.tag, a, b, lab, con_td)
     td = p['tdnegf']
     if not math.isclose(p['K'], args.K, rel_tol=1e-9):
         raise SystemExit(f'{llgdir}: K de la eLLG = {p["K"]}, se pidio {args.K}')
-    Ktd, estado = leer_td_K(td)
-    if Ktd is None or not math.isclose(Ktd, args.K, rel_tol=1e-9):
-        raise SystemExit(f'{td}: K de TDNEGF = {Ktd}, se pidio {args.K}')
     Om = p['Omega']; T = 2 * np.pi / Om
-
-    geo = pd.read_csv(os.path.join(td, 'geometry.csv'))
-    sD = int(geo.loc[geo.role == 'D', 'site'].iloc[0])
-    mF = [int(geo.loc[geo.site == sD + d, 'm'].iloc[0]) for d in (a, b)]     # columnas de F1, F2 en TDNEGF
-    D = pd.read_csv(os.path.join(td, 'spins_t.csv')).sort_values('t')
     L = pd.read_csv(os.path.join(llgdir, 'spins_t_llg.csv')).sort_values('t')
-    tD, tL = D['t'].max(), L['t'].max()
-    shift = round((tL - tD) / T) * T                                         # entero de periodos
+    tL = L['t'].max()
+    if con_td:
+        Ktd, estado = leer_td_K(td)
+        if Ktd is None or not math.isclose(Ktd, args.K, rel_tol=1e-9):
+            raise SystemExit(f'{td}: K de TDNEGF = {Ktd}, se pidio {args.K}')
+        geo = pd.read_csv(os.path.join(td, 'geometry.csv'))
+        sD = int(geo.loc[geo.role == 'D', 'site'].iloc[0])
+        mF = [int(geo.loc[geo.site == sD + d, 'm'].iloc[0]) for d in (a, b)]     # columnas de F1, F2 en TDNEGF
+        D = pd.read_csv(os.path.join(td, 'spins_t.csv')).sort_values('t')
+        tD = D['t'].max()
+        shift = round((tL - tD) / T) * T                                         # entero de periodos
+    else:
+        # sin TDNEGF: la ventana es el final de la eLLG
+        print('  --no-td: solo la eLLG (figura de prueba)')
+        D, mF, tD, shift, estado = None, None, tL, 0.0, '-'
     t_ini = tD - args.last * T
     t_psd = tD - args.psd_periods * T
     if t_psd + shift < L['t'].min() - 1e-6:
         raise SystemExit(f'spins_t_llg.csv no cubre los ultimos {args.psd_periods:g} periodos '
                          '(corre la eLLG con --save-last mayor)')
-    print(f'{os.path.relpath(llgdir, HERE)}: TDNEGF hasta el periodo {(tD - D["t"].min()) / T:.1f} '
-          f'(estado: {estado}); eLLG corrida {round(shift / T)}T')
+    if con_td:
+        print(f'{os.path.relpath(llgdir, HERE)}: TDNEGF hasta el periodo {(tD - D["t"].min()) / T:.1f} '
+              f'(estado: {estado}); eLLG corrida {round(shift / T)}T')
 
-    Dw = D[D['t'] >= t_ini - 1e-6]
     Lw = L[(L['t'] >= t_ini + shift - 1e-6) & (L['t'] <= tD + shift + 1e-6)]
-    xD, xL = ((Dw['t'] - t_ini) / T).to_numpy(), ((Lw['t'] - shift - t_ini) / T).to_numpy()
-    MD = [Dw[[f'M{m}_{c}' for c, _ in COMP]].to_numpy() for m in mF]
+    xL = ((Lw['t'] - shift - t_ini) / T).to_numpy()
     ML = [Lw[[f'M{m}_{c}' for c, _ in COMP]].to_numpy() for m in (2, 3)]
-    for k, s in enumerate((a, b)):
-        err = max(np.abs(np.interp(xD, xL, ML[k][:, c]) - MD[k][:, c]).max() for c in range(3))
-        print(f'  M_{s}: max|eLLG - TDNEGF| en la ventana = {err:.2e}')
+    MD = [None, None]
+    if con_td:
+        Dw = D[D['t'] >= t_ini - 1e-6]
+        xD = ((Dw['t'] - t_ini) / T).to_numpy()
+        MD = [Dw[[f'M{m}_{c}' for c, _ in COMP]].to_numpy() for m in mF]
+        for k, s in enumerate((a, b)):
+            err = max(np.abs(np.interp(xD, xL, ML[k][:, c]) - MD[k][:, c]).max() for c in range(3))
+            print(f'  M_{s}: max|eLLG - TDNEGF| en la ventana = {err:.2e}')
 
     # PSD en la misma ventana final de las dos
-    Dp = D[D['t'] > t_psd + 1e-6]
     Lp = L[(L['t'] > t_psd + shift + 1e-6) & (L['t'] <= tD + shift + 1e-6)]
     # sin la media (salvo --keep-dc): el pico en omega = 0 solo repite el valor medio, que ya se ve en
     # (a) y (b), y su fuga tapa las lineas de baja frecuencia
     sig = (lambda x: x) if args.keep_dc else (lambda x: x - x.mean())
-    PD = [[psd(Dp['t'].to_numpy(), sig(Dp[f'M{m}_{c}'].to_numpy()), Om, 'hann', args.pad, args.wmax)
-           for c, _ in COMP] for m in mF]
+    PD = [None, None]
+    if con_td:
+        Dp = D[D['t'] > t_psd + 1e-6]
+        PD = [[psd(Dp['t'].to_numpy(), sig(Dp[f'M{m}_{c}'].to_numpy()), Om, 'hann', args.pad, args.wmax)
+               for c, _ in COMP] for m in mF]
     PL = [[psd(Lp['t'].to_numpy(), sig(Lp[f'M{m}_{c}'].to_numpy()), Om, 'hann', args.pad, args.wmax)
            for c, _ in COMP] for m in (2, 3)]
     for k, s in enumerate((a, b)):
         for c, (nm, _) in enumerate(COMP):
-            (wd, Pd), (wl, Pl) = PD[k][c], PL[k][c]
-            vals = '   '.join(f'{n}Ω: {np.interp(n, wd, Pd):.2e} / {np.interp(n, wl, Pl):.2e}' for n in range(1, int(args.wmax)))
-            print(f'  PSD M_{s}^{nm} (TDNEGF / eLLG)  {vals}')
+            wl, Pl = PL[k][c]
+            if con_td:
+                wd, Pd = PD[k][c]
+                vals = '   '.join(f'{n}Ω: {np.interp(n, wd, Pd):.2e} / {np.interp(n, wl, Pl):.2e}'
+                                  for n in range(1, int(args.wmax)))
+                print(f'  PSD M_{s}^{nm} (TDNEGF / eLLG)  {vals}')
+            else:
+                vals = '   '.join(f'{n}Ω: {np.interp(n, wl, Pl):.2e}' for n in range(1, int(args.wmax)))
+                print(f'  PSD M_{s}^{nm} (eLLG)  {vals}')
     print(f'  PSD: ultimos {args.psd_periods:g} periodos (resolucion {1 / args.psd_periods:.3f} Ω)')
 
     # ---------------------------------------------------------------- figura
@@ -182,16 +202,22 @@ def main():
     (pa, pb), (pc, pd_) = axes
     for ax, Md, Ml in ((pa, MD[0], ML[0]), (pc, MD[1], ML[1])):
         for c, (_, col) in enumerate(COMP):
-            _circulos(ax, xD, Md[:, c], col, N_MARK_T)
+            if Md is not None:
+                _circulos(ax, xD, Md[:, c], col, N_MARK_T)
             ax.plot(xL, Ml[:, c], color=col, zorder=4, **ls)
         ax.set_xlim(0.0, args.last); ax.set_xticks(np.arange(0, int(args.last) + 1))
-        ax.set_ylim(-1.15, 1.15); ax.set_yticks([-1, 0, 1])
-        ax.yaxis.set_major_formatter(FuncFormatter(lambda v, _: rf'${v:g}$'))
-    pmax = max(P.max() for blk in (PD, PL) for comp in blk for _, P in comp)
+        # rango de los datos (como en spins_t_cmp), con un margen del 10 %
+        y = np.concatenate([m.ravel() for m in (Md, Ml) if m is not None])
+        r = max(y.max() - y.min(), 1e-3)
+        ax.set_ylim(y.min() - 0.1 * r, y.max() + 0.1 * r)
+        ax.yaxis.set_major_locator(MaxNLocator(nbins=4))
+    pmax = max(P.max() for blk in (PD, PL) for comp in blk if comp is not None for _, P in comp)
     for ax, Pd, Pl in ((pb, PD[0], PL[0]), (pd_, PD[1], PL[1])):
         for c, (_, col) in enumerate(COMP):
-            (wd, P1), (wl, P2) = Pd[c], Pl[c]
-            _circulos(ax, wd, P1, col, N_MARK_W, extra=_picos(wd, P1, args.ymin))
+            if Pd is not None:
+                wd, P1 = Pd[c]
+                _circulos(ax, wd, P1, col, N_MARK_W, extra=_picos(wd, P1, args.ymin))
+            wl, P2 = Pl[c]
             ax.plot(wl, P2, color=col, zorder=4, **ls)
         for n in range(1, int(args.wmax) + 1):
             ax.axvline(n, color='0.5', ls=':', lw=1.2, zorder=1)
@@ -216,19 +242,25 @@ def main():
 
     # leyendas en (a), en la franja horizontal con menos puntos de las curvas; si no hay hueco,
     # se abre espacio arriba
-    yc, ocup = _banda_libre([MD[0].ravel(), ML[0].ravel()], -1.15, 1.15)
+    lo, hi = pa.get_ylim()
+    yc, ocup = _banda_libre([m.ravel() for m in (MD[0], ML[0]) if m is not None], lo, hi)
     if ocup > 0.02:
-        lo, hi = -1.15, 2.0
-        pa.set_ylim(lo, hi)
-        yc = (0.5 * (1.15 + hi) - lo) / (hi - lo)
+        top = hi + 0.6 * (hi - lo)
+        pa.set_ylim(lo, top)
+        yc = (0.5 * (hi + top) - lo) / (top - lo)
+    for ax in (pa, pc):
+        _sci_yaxis(ax, fontsize=FF['tick'])
+        ax.yaxis.OFFSETTEXTPAD = 7
     colr = ['black', SPIN_COLORS['sx'], SPIN_COLORS['sy'], SPIN_COLORS['sz']]
     labs = [r'$\alpha=$', r'x,', r'y,', r'z']
     pa.add_artist(pa.legend([Line2D([], [], ls='none') for _ in labs], labs, loc='center',
                             bbox_to_anchor=(0.5, yc + 0.06), ncol=len(labs), frameon=False, fontsize=FF['alpha'],
                             handlelength=0.0, handletextpad=0.0, columnspacing=0.45, labelcolor=colr))
-    pa.legend(handles=[Line2D([], [], ls='none', marker='o', mfc='none', mec='k', ms=FF['ms'], mew=FF['mew'],
-                              label='TDNEGF+LLG'),
-                       Line2D([], [], color='k', **ls, label='eLLG')],
+    hm = [Line2D([], [], color='k', **ls, label='eLLG')]
+    if con_td:
+        hm.insert(0, Line2D([], [], ls='none', marker='o', mfc='none', mec='k', ms=FF['ms'], mew=FF['mew'],
+                            label='TDNEGF+LLG'))
+    pa.legend(handles=hm,
               loc='center', bbox_to_anchor=(0.5, yc - 0.06), ncol=2, fontsize=FF['legend'] - 1, frameon=False,
               handlelength=0.8, columnspacing=0.3, handletextpad=0.25, borderaxespad=0.0)
 
@@ -245,7 +277,7 @@ def main():
     pd_.set_ylabel('')
     pb.yaxis.set_label_coords(x_ax, (0.5 * (qd.y0 + qb.y1) - qb.y0) / qb.height)
 
-    outdir = os.path.join(HERE, 'anisotropy_output', f'F{a}-{b}', args.tag, 'figures')
+    outdir = os.path.join(llgdir, 'figures')
     os.makedirs(outdir, exist_ok=True)
     for ext in formats:
         path = os.path.join(outdir, f'M_psd_{a}-{b}_cmp_K_{lab}.{ext}')
