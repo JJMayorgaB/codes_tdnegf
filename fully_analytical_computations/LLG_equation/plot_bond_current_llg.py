@@ -80,7 +80,7 @@ def figura(xD, ID, ISD, xL, IL, ISL, a, b, outdir, formats):
 
 # tamaños de la figura final, mas grandes que en las demas para que se lean al reducirla a una
 # columna de articulo
-FF = dict(label=26, tick=22, legend=16, alpha=24, site=22, offset=20, lw=2.4, ms=7, mew=1.5,
+FF = dict(label=26, tick=26, legend=17, alpha=28, site=26, offset=26, lw=2.4, ms=7, mew=1.5,
           tick_len=7, tick_w=1.5, spine=1.5)
 
 
@@ -136,9 +136,9 @@ def figura_final(llgdir, p, td, T, t_ini, tD, shift, cur01, cur12, a, b, last, o
     for ax, tk in ((pa, [-1, 0]), (pb, [0, 1])):
         ax.set_yticks(tk)
         ax.yaxis.set_major_formatter(FuncFormatter(lambda v, _: rf'${v:g}$'))
-    # exponente x10^-3 de las corrientes un poco mas arriba del marco (defecto: 5 pt)
+    # exponente x10^-3 de las corrientes apenas mas arriba del marco (defecto: 5 pt)
     for ax in (pc, pd_):
-        ax.yaxis.OFFSETTEXTPAD = 12
+        ax.yaxis.OFFSETTEXTPAD = 7
     lab = [r'$\alpha=$', r'x,', r'y,', r'z']
     colr = ['black', SPIN_COLORS['sx'], SPIN_COLORS['sy'], SPIN_COLORS['sz']]
     pa.add_artist(pa.legend([Line2D([], [], ls='none') for _ in lab], lab, loc='center',
