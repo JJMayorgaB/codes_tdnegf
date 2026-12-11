@@ -128,8 +128,8 @@ def figura_final(llgdir, p, td, T, t_ini, tD, shift, cur01, cur12, a, b, last, o
         ax.axhline(0.0, color='0.5', ls=':', lw=1.5, zorder=1)
         ax.set_xlim(0.0, last); ax.set_xticks(np.arange(0, int(last) + 1))
         _fmt_axes(ax)
-        ax.tick_params(axis='both', labelsize=FF['tick'], size=FF['tick_len'], width=FF['tick_w'], pad=3)
-        ax.yaxis.labelpad = 2                                              # ylabel pegada a los numeros
+        ax.tick_params(axis='both', labelsize=FF['tick'], size=FF['tick_len'], width=FF['tick_w'], pad=2)
+        ax.yaxis.labelpad = 1                                              # ylabel pegada a los numeros
         for sp in ax.spines.values():
             sp.set_linewidth(FF['spine'])
         _sci_yaxis(ax, fontsize=FF['tick'])
@@ -153,7 +153,7 @@ def figura_final(llgdir, p, td, T, t_ini, tD, shift, cur01, cur12, a, b, last, o
               loc='center', bbox_to_anchor=(0.5, 0.22), ncol=2, fontsize=FF['legend'], frameon=False,
               handlelength=1.0, columnspacing=0.5, handletextpad=0.3)
     # una sola etiqueta de tiempo, centrada bajo los dos paneles de abajo
-    fig.tight_layout(rect=(0, 0.03, 1, 1), h_pad=0.0, w_pad=0.2)          # paneles mas juntos
+    fig.tight_layout(rect=(0, 0.03, 1, 1), h_pad=0.0, w_pad=0.15)         # paneles mas juntos (0.15 x 20 pt = 3 pt)
     fig.text(0.5 * (pc.get_position().x0 + pd_.get_position().x1), 0.0, TLAB, ha='center', va='bottom',
              fontsize=FF['tick'])
     os.makedirs(outdir, exist_ok=True)
