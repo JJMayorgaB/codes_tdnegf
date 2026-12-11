@@ -130,7 +130,7 @@ def figura_final(llgdir, p, td, T, t_ini, tD, shift, cur01, cur12, a, b, last, o
         ax.tick_params(axis='both', labelsize=FF['tick'], size=FF['tick_len'], width=FF['tick_w'], pad=6)
         for sp in ax.spines.values():
             sp.set_linewidth(FF['spine'])
-        _sci_yaxis(ax, fontsize=FF['offset'])
+        _sci_yaxis(ax, fontsize=FF['tick'])
     lab = [r'$\alpha=$', r'x,', r'y,', r'z']
     colr = ['black', SPIN_COLORS['sx'], SPIN_COLORS['sy'], SPIN_COLORS['sz']]
     pa.add_artist(pa.legend([Line2D([], [], ls='none') for _ in lab], lab, loc='center',
