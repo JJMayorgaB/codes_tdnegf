@@ -27,7 +27,8 @@ t_on = 5 (2π/0.005) ≈ 6283 para TODO Ω (la fija el ancho de banda de los lea
 no el driver); luego rampa del cono (t_rise) y 15 periodos de driver:
 t_final = t_on + 15 T. Con Ω = 0.005 es lo mismo que antes (t_on = 5T, t_final = 20T).
 Variables de entorno: GSO, JSD, THETA (grados), OMEGA, FPOS y NPER (periodos de driver
-despues de t_on, defecto 15).
+despues de t_on, defecto 15). KANIS = K de la anisotropia H_K = -K Σ_F (M^z)^2, activa
+desde t = 0 (solo con run_aniso.jl; run_config exige KANIS = 0).
 
 Salida: <outroot>/<disposicion>/<separacion>/<param_tag>/, p. ej.
     y_precession/output/DFF/F3-6/gso0p1_jsd0p2_th10deg_Om0p005_buf4_adyn0p0/
@@ -65,6 +66,13 @@ const Nσ, N_orb, Ny = 2, 1, 1
 
 const damping_relax = 1.0            # solo para preparar el estado (t < t_relax)
 const kT            = 0.0
+
+# anisotropia uniaxial de los LMMs: H_K = -K Σ (M^z)^2 (K > 0 eje facil z, K < 0 plano facil xy),
+# la misma convencion que llg_two_moments.jl. En modo :dipole Sunny renormaliza los terminos
+# cuadraticos (factor 1 - 1/2s = 1/2 con s = 1), por eso se le pasa 2K; init_spins comprueba
+# con la energia de Sunny que la anisotropia efectiva sea K.
+const K_an        = parse(Float64, get(ENV, "KANIS", "0"))
+const K_SUNNY_FAC = 2.0
 
 # driving
 const PREC_SIGN = +1.0
@@ -172,6 +180,21 @@ function init_spins(c::Cfg)
     cryst     = Crystal(latvecs, [[0.5, 0.5, 0.0]])
     moments   = [1 => Moment(s = 1.0, g = 1.0)]
     sys = System(cryst, moments, :dipole; dims = (nspins(c), 1, 1))
+    if K_an != 0
+        # actua sobre todos los LMMs; el driver no la siente porque force_driven! fija su dipolo
+        set_onsite_coupling!(sys, S -> -(K_SUNNY_FAC * K_an) * S[3]^2, 1)
+        # chequeo: E(x̂) - E(ẑ) por espin = K efectiva (sin campos todavia)
+        for m in 1:nspins(c); sys.dipoles[m, 1, 1, 1] = Sunny.SVector(0.0, 0.0, 1.0); end
+        Ez = Sunny.energy(sys)
+        for m in 1:nspins(c); sys.dipoles[m, 1, 1, 1] = Sunny.SVector(1.0, 0.0, 0.0); end
+        Ex = Sunny.energy(sys)
+        K_ef = (Ex - Ez) / nspins(c)
+        abs(K_ef - K_an) ≤ 1e-9 * abs(K_an) ||
+            error(@sprintf("anisotropia: K efectiva de Sunny = %.6e, se pidio K = %.6e (factor %.4f); revisar K_SUNNY_FAC",
+                           K_ef, K_an, K_ef / K_an))
+        @printf("anisotropia: K = %.3e (a Sunny se le pasa %.1f K); chequeo de energia: K efectiva = %.6e\n",
+                K_an, K_SUNNY_FAC, K_ef)
+    end
     e = axis_vec(c.axis)
     for m in 1:nspins(c)
         sys.dipoles[m, 1, 1, 1] = Sunny.SVector(e[1], e[2], e[3])
@@ -222,7 +245,7 @@ function write_geometry_csv(c::Cfg)
     end
 end
 
-function write_params_txt(c::Cfg)
+function write_params_txt(c::Cfg; t_fin::Float64 = t_final, extra::Vector{String} = String[])
     open(joinpath(c.outdir, "params.txt"), "w") do io
         println(io, "DOS OSCILADORES + DRIVER   setup = ", c.layout, "   eje de precesion = ", c.axis)
         println(io, "separacion = ", c.sep, "   (FPOS: distancias de los F al driver = ",
@@ -242,10 +265,11 @@ function write_params_txt(c::Cfg)
         println(io, "damping_relax = ", damping_relax, "   damping_dyn = ", c.damping_dyn,
                     "   kT = ", kT)
         println(io, "t_leads = ", t_leads, "   t_on = t_relax = ", t_on, "   t_rise = ", t_rise,
-                    "   t_final = ", t_final, "   (", round((t_final - t_on) / T_drive, digits = 2),
+                    "   t_final = ", t_fin, "   (", round((t_fin - t_on) / T_drive, digits = 2),
                     " periodos de driver)")
         println(io, "salida: CSV cada ", OUT_STRIDE, " pasos (Δt_out = ", OUT_STRIDE * Δt,
                     "); fields.jld2 con ρ completa en esos tiempos")
+        foreach(l -> println(io, l), extra)
     end
 end
 
@@ -332,6 +356,32 @@ function write_bond_csv(c::Cfg, t_b, rho_t, H0, N_loc)
     writedlm(joinpath(c.outdir, "bond_H.csv"), vcat(permutedims(hdrH), dataH), ",")
 end
 
+"Hamiltoniano, autoenergias de los leads y vector de estado inicial (u = 0) de los electrones."
+function build_electrons(c::Cfg)
+    Nx = c.Nx
+    p_model = ModelParamsTDNEGF(Nx = Nx, Ny = Ny, Nσ = Nσ, N_orb = N_orb, Nα = 2,
+                                N_λ1 = N_λ1, N_λ2 = N_λ2)
+    H0 = build_H_ab(; Nx = Nx, Ny = Ny, Nσ = Nσ, N_orb = N_orb, γ = γ, γso = complex(γso, 0.0))
+
+    Rλ, zλ = load_poles_square(N_λ1, N_λ2)
+    Σᴸ = build_Σᴸ_nλ(Rλ, zλ, Ny, Nσ, N_orb, N_λ1, N_λ2; β = β, γ = γ, μ = E_F)
+    Σᴳ = build_Σᴳ_nλ(Rλ, zλ, Ny, Nσ, N_orb, N_λ1, N_λ2; β = β, γ = γ, μ = E_F)
+    χ  = build_χ_nλ(zλ,      Ny, Nσ, N_orb, N_λ1, N_λ2; β = β, γ = γ, μ = E_F)
+    ξ_L = build_ξ_an(Nx, Ny, Nσ, N_orb; xcol = 1,  y_coup = 1:Ny)
+    ξ_R = build_ξ_an(Nx, Ny, Nσ, N_orb; xcol = Nx, y_coup = 1:Ny)
+    blocks = [SelfEnergyBlock(:left,  p_model.Nc, N_λ1, N_λ2, Σᴸ, Σᴳ, χ, ξ_L),
+              SelfEnergyBlock(:right, p_model.Nc, N_λ1, N_λ2, Σᴸ, Σᴳ, χ, ξ_R)]
+    ξ_L0, ξ_R0 = copy(ξ_L), copy(ξ_R)
+    set_lead_coupling!(blocks, ξ_L0, ξ_R0, lead_switch(0.0))
+
+    p_model.H0_ab .= H0
+    p_model.H_ab  .= H0
+    p_blocks = ExperimentalBlockRHSParams(p_model.H_ab, blocks, ComplexF64[0.0, 0.0], p_model)
+    u0 = zeros(ComplexF64, p_blocks.dims_ρ_ab[1]^2 + p_blocks.aux_layout.total_size)
+    @printf("Vector de estado: |u| = %d  (%.2f MB)\n", length(u0), 16 * length(u0) / 1e6)
+    return p_model, p_blocks, blocks, ξ_L0, ξ_R0, H0, u0
+end
+
 # corrida
 """
     run_setup(setup, axis; outroot, fpos = nothing, ...)
@@ -356,6 +406,7 @@ Salida en <outroot>/<disposicion>/<separacion>/<param_tag>/.
 function run_config(fpos::AbstractVector{<:Integer}, axis::Symbol; outroot::AbstractString,
                     N_BUF::Int = 4, damping_dyn::Float64 = 0.0)
     axis in (:z, :y) || error("eje de precesion desconocido: $axis")
+    K_an == 0 || error("KANIS = $K_an: las corridas con anisotropia van con run_aniso.jl (otra carpeta de salida)")
     c0 = make_cfg(fpos, axis, N_BUF, damping_dyn)
     outdir = joinpath(outroot, c0.layout, c0.sep, param_tag(c0)); mkpath(outdir)
     c = make_cfg(fpos, axis, N_BUF, damping_dyn, outdir)
@@ -374,26 +425,7 @@ function run_config(fpos::AbstractVector{<:Integer}, axis::Symbol; outroot::Abst
     println("="^72); flush(stdout)
     write_params_txt(c); write_geometry_csv(c)
 
-    p_model = ModelParamsTDNEGF(Nx = Nx, Ny = Ny, Nσ = Nσ, N_orb = N_orb, Nα = 2,
-                                N_λ1 = N_λ1, N_λ2 = N_λ2)
-    H0 = build_H_ab(; Nx = Nx, Ny = Ny, Nσ = Nσ, N_orb = N_orb, γ = γ, γso = complex(γso, 0.0))
-
-    Rλ, zλ = load_poles_square(N_λ1, N_λ2)
-    Σᴸ = build_Σᴸ_nλ(Rλ, zλ, Ny, Nσ, N_orb, N_λ1, N_λ2; β = β, γ = γ, μ = E_F)
-    Σᴳ = build_Σᴳ_nλ(Rλ, zλ, Ny, Nσ, N_orb, N_λ1, N_λ2; β = β, γ = γ, μ = E_F)
-    χ  = build_χ_nλ(zλ,      Ny, Nσ, N_orb, N_λ1, N_λ2; β = β, γ = γ, μ = E_F)
-    ξ_L = build_ξ_an(Nx, Ny, Nσ, N_orb; xcol = 1,  y_coup = 1:Ny)
-    ξ_R = build_ξ_an(Nx, Ny, Nσ, N_orb; xcol = Nx, y_coup = 1:Ny)
-    blocks = [SelfEnergyBlock(:left,  p_model.Nc, N_λ1, N_λ2, Σᴸ, Σᴳ, χ, ξ_L),
-              SelfEnergyBlock(:right, p_model.Nc, N_λ1, N_λ2, Σᴸ, Σᴳ, χ, ξ_R)]
-    ξ_L0, ξ_R0 = copy(ξ_L), copy(ξ_R)
-    set_lead_coupling!(blocks, ξ_L0, ξ_R0, lead_switch(0.0))
-
-    p_model.H0_ab .= H0
-    p_model.H_ab  .= H0
-    p_blocks = ExperimentalBlockRHSParams(p_model.H_ab, blocks, ComplexF64[0.0, 0.0], p_model)
-    u0 = zeros(ComplexF64, p_blocks.dims_ρ_ab[1]^2 + p_blocks.aux_layout.total_size)
-    @printf("Vector de estado: |u| = %d  (%.2f MB)\n", length(u0), 16 * length(u0) / 1e6)
+    p_model, p_blocks, blocks, ξ_L0, ξ_R0, H0, u0 = build_electrons(c)
 
     sys = init_spins(c)
     N_loc = p_model.N_loc
@@ -490,8 +522,7 @@ function run_config(fpos::AbstractVector{<:Integer}, axis::Symbol; outroot::Abst
 end
 
 "Todos los CSV a partir de los arreglos de la corrida; cada uno aislado con try/catch."
-function write_csvs(c::Cfg, obs, S_hist, t_b, rho_t, H0)
-    idx = 1:OUT_STRIDE:length(obs.t)
+function write_csvs(c::Cfg, obs, S_hist, t_b, rho_t, H0; idx = 1:OUT_STRIDE:length(obs.t))
     for (nombre, f) in (("sites_rho_t.csv",     () -> write_sites_csv(c, obs, idx)),
                         ("spins_t.csv",         () -> write_spins_csv(c, obs.t, S_hist, idx)),
                         ("lead_currents_t.csv", () -> write_lead_csv(c, obs, idx)),
