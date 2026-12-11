@@ -14,6 +14,8 @@
 #   bash run_llg_aniso.sh                                        # los dos conjuntos, 8 a la vez
 #   PAR=16 bash run_llg_aniso.sh setup2_gso0p1_jsd0p2_th10deg_Om0p005
 #   EXTRA="--overwrite" bash run_llg_aniso.sh                     # recalcular lo que ya exista
+#   SITES_LIST="5,9" KS_LIST="0 1e-4 -1e-4" PERIODS=5000 EXTRA="--overwrite" bash run_llg_aniso.sh
+#                                                                # solo esas configuraciones y esos K
 set -u
 cd "$(dirname "$0")"
 
@@ -23,8 +25,9 @@ PERIODS=${PERIODS:-1000}
 SAVE_LAST=${SAVE_LAST:-40}
 EXTRA=${EXTRA:-}
 export CUTOFF_COEF=false
-SITES=("1,2" "3,6" "5,9")
-KS=(0 1e-4 -1e-4 5e-4 -5e-4 1e-3 -1e-3 5e-3 -5e-3 1e-2 -1e-2 5e-2 -5e-2)
+# SITES_LIST y KS_LIST (opcionales, separados por espacios) restringen las configuraciones y los K
+read -r -a SITES <<< "${SITES_LIST:-1,2 3,6 5,9}"
+read -r -a KS <<< "${KS_LIST:-0 1e-4 -1e-4 5e-4 -5e-4 1e-3 -1e-3 5e-3 -5e-3 1e-2 -1e-2 5e-2 -5e-2}"
 
 if [ $# -gt 0 ]; then tags=("$@"); else
   tags=(setup2_gso0p1_jsd0p2_th10deg_Om0p005 setup2_gso0p5_jsd0p2_th10deg_Om0p005)
