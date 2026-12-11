@@ -80,7 +80,7 @@ def figura(xD, ID, ISD, xL, IL, ISL, a, b, outdir, formats):
 
 # tamaños de la figura final, mas grandes que en las demas para que se lean al reducirla a una
 # columna de articulo
-FF = dict(label=26, tick=26, legend=17, alpha=28, site=26, offset=26, lw=2.4, ms=7, mew=1.5,
+FF = dict(label=26, tick=26, legend=18, alpha=24, site=26, offset=26, lw=2.4, ms=7, mew=1.5,
           tick_len=7, tick_w=1.5, spine=1.5)
 
 
@@ -148,7 +148,7 @@ def figura_final(llgdir, p, td, T, t_ini, tD, shift, cur01, cur12, a, b, last, o
                               label='TDNEGF+LLG'),
                        Line2D([], [], color='k', **ls, label='eLLG')],
               loc='center', bbox_to_anchor=(0.5, 0.22), ncol=2, fontsize=FF['legend'], frameon=False,
-              handlelength=1.2, columnspacing=0.8, handletextpad=0.3)
+              handlelength=1.0, columnspacing=0.5, handletextpad=0.3)
     # una sola etiqueta de tiempo, centrada bajo los dos paneles de abajo
     fig.tight_layout(rect=(0, 0.03, 1, 1), h_pad=0.4, w_pad=0.6)          # paneles mas juntos
     fig.text(0.5 * (pc.get_position().x0 + pd_.get_position().x1), 0.0, TLAB, ha='center', va='bottom',
