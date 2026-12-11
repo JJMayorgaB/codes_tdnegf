@@ -107,7 +107,7 @@ def figura_final(llgdir, p, td, T, t_ini, tD, shift, cur01, cur12, a, b, last, o
     xDs, xLs = ((Dw['t'] - t_ini) / T).to_numpy(), ((Lw['t'] - shift - t_ini) / T).to_numpy()
     ls = dict(ls='-', lw=FF['lw'])
     n_mark = 45
-    fig, axes = plt.subplots(2, 2, figsize=(10, 8))
+    fig, axes = plt.subplots(2, 2, figsize=(10, 9))
     (pa, pb), (pc, pd_) = axes
     for ax, mD, mL in ((pa, ms[1], 2), (pb, ms[2], 3)):
         _panel(ax, xDs, Dw[[f'M{mD}_{c}' for c, _ in COMP]].to_numpy(),
@@ -125,7 +125,6 @@ def figura_final(llgdir, p, td, T, t_ini, tD, shift, cur01, cur12, a, b, last, o
     pd_.set_ylabel(rf'$\mathrm{{I}}_{{{a}\to{b}}}^{{\mathrm{{S}}_{{\alpha}}}}\,(\mathrm{{e}}\gamma/\hbar)$', fontsize=FF['tick'])
     for ax, lab in zip((pa, pb, pc, pd_), ('(a)', '(b)', '(c)', '(d)')):
         ax.text(1.0, 1.015, lab, transform=ax.transAxes, ha='right', va='bottom', fontsize=FF['tick'])
-        ax.axhline(0.0, color='0.5', ls=':', lw=1.5, zorder=1)
         ax.set_xlim(0.0, last); ax.set_xticks(np.arange(0, int(last) + 1))
         _fmt_axes(ax)
         ax.tick_params(axis='both', labelsize=FF['tick'], size=FF['tick_len'], width=FF['tick_w'], pad=2)
