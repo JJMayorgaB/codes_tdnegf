@@ -16,6 +16,9 @@
 #   EXTRA="--overwrite" bash run_llg_aniso.sh                     # recalcular lo que ya exista
 #   SITES_LIST="5,9" KS_LIST="0 1e-4 -1e-4" PERIODS=5000 EXTRA="--overwrite" bash run_llg_aniso.sh
 #                                                                # solo esas configuraciones y esos K
+#   TD_ANISO=1 SITES_LIST="1,2" KS_LIST="5e-3 -5e-3 1e-2 -1e-2" bash run_llg_aniso.sh
+#       estado inicial = el de TDNEGF con la misma K (y_precession/anisotropy_output de run_aniso.jl,
+#       solo corridas terminadas), hasta el t_final de esa corrida; reemplaza la carpeta K_<K>
 set -u
 cd "$(dirname "$0")"
 
@@ -25,6 +28,8 @@ PERIODS=${PERIODS:-1000}
 SAVE_LAST=${SAVE_LAST:-40}
 EXTRA=${EXTRA:-}
 export CUTOFF_COEF=false
+# TD_ANISO=1: estado inicial desde las corridas de TDNEGF con anisotropia (run_aniso.jl), no desde K = 0
+TDA="$(cd ../../two_oscillators_setup/y_precession && pwd)/anisotropy_output/DFF"
 # SITES_LIST y KS_LIST (opcionales, separados por espacios) restringen las configuraciones y los K
 read -r -a SITES <<< "${SITES_LIST:-1,2 3,6 5,9}"
 read -r -a KS <<< "${KS_LIST:-0 1e-4 -1e-4 5e-4 -5e-4 1e-3 -1e-3 5e-3 -5e-3 1e-2 -1e-2 5e-2 -5e-2}"
@@ -47,9 +52,23 @@ for t in "${tags[@]}"; do
     mkdir -p "anisotropy_output/logs/$lab/$t"
     for K in "${KS[@]}"; do
       while [ "$(jobs -rp | wc -l)" -ge "$PAR" ]; do wait -n; done
-      log="anisotropy_output/logs/$lab/$t/K_$(klab "$K").log"
+      kl=$(klab "$K")
+      log="anisotropy_output/logs/$lab/$t/K_$kl.log"
+      if [ "${TD_ANISO:-0}" = 1 ]; then
+        # estado inicial y ventana de la corrida de TDNEGF con la misma K (run_aniso.jl):
+        # la eLLG arranca de su estado en t_on + t_rise y termina en su t_final
+        tdir="$TDA/$lab/$(echo "$t" | sed 's/^setup[0-9]*_//')_buf4_adyn0p0/K_$kl"
+        est=$(cat "$tdir/estado.txt" 2>/dev/null)
+        if [ "$est" != convergido ] && [ "$est" != tope ]; then
+          echo "  $lab $t K=$K: TDNEGF sin terminar (${est:-sin estado.txt}), se salta"; continue
+        fi
+        tf=$(grep -oP 't_final = \K[0-9.eE+-]+' "$tdir/params.txt" | head -n 1)
+        targs=(--tdnegf "$tdir" --tfinal "$tf" --overwrite)
+      else
+        targs=(--periods "$PERIODS")
+      fi
       ( "$JULIA" llg_two_moments.jl --tag "$t" --sites "$s" --K "$K" --aniso-out \
-            --periods "$PERIODS" --save-last "$SAVE_LAST" $EXTRA > "$log" 2>&1 \
+            "${targs[@]}" --save-last "$SAVE_LAST" $EXTRA > "$log" 2>&1 \
           && echo "  $lab $t K=$K: listo" || echo "  $lab $t K=$K: FALLO (ver $log)" ) &
       n=$((n + 1))
     done

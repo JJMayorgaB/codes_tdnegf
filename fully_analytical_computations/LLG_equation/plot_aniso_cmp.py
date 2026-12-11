@@ -1,0 +1,258 @@
+#!/usr/bin/env python3
+"""
+plot_aniso_cmp.py -- TDNEGF+LLG con anisotropia H_K = -K Σ (M^z)^2 frente a la eLLG, en el estado
+estacionario.
+
+    TDNEGF+LLG: two_oscillators_setup/y_precession/anisotropy_output/DFF/F<a>-<b>/<param_tag>/K_<K>/
+                (run_aniso.jl, K activa desde t = 0)
+    eLLG:       anisotropy_output/F<a>-<b>/<tag>/K_<K>/  (llg_two_moments.jl --K ... --tdnegf <esa corrida>,
+                estado inicial = el de TDNEGF en t_on + t_rise)
+
+Figura 2x2 (mismo estilo que M1_current_bond_1-2_cmp de plot_bond_current_llg.py), columna
+izquierda en el tiempo y derecha en frecuencia:
+    (a) M_a^alpha(t), (c) M_b^alpha(t): ultimos --last periodos de TDNEGF; la ventana de la eLLG es
+        la misma corrida un numero entero de periodos (misma fase del driver)
+    (b), (d) FFT power de M_a^alpha y M_b^alpha en el laboratorio, ultimos --psd-periods periodos de las
+        dos simulaciones (misma definicion que psd_setup.py, ventana de Hann), escala log desde --ymin,
+        ticks en 10^{-2n}
+TDNEGF+LLG en circulos abiertos, eLLG en linea continua. K solo va en el nombre del archivo:
+    anisotropy_output/F<a>-<b>/<tag>/figures/M_psd_<a>-<b>_cmp_K_<K>.{jpg,svg,pdf}
+
+Uso (desde LLG_equation):
+    python plot_aniso_cmp.py --tag setup2_gso0p1_jsd0p2_th10deg_Om0p005 --sites 1,2 --K 5e-3
+"""
+
+import argparse
+import math
+import os
+import re
+import sys
+
+import numpy as np
+import pandas as pd
+import matplotlib
+matplotlib.use('Agg')
+import matplotlib.pyplot as plt
+from matplotlib.lines import Line2D
+from matplotlib.ticker import FixedLocator, FuncFormatter, NullLocator
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+from plot_llg_two_moments import COMP, TLAB, WLAB, SPIN_COLORS, _fmt_axes, psd   # noqa: E402
+from plot_bond_current_llg import FF                                             # noqa: E402
+
+TD_ANISO_ROOT = os.path.join(HERE, '..', '..', 'two_oscillators_setup', 'y_precession', 'anisotropy_output', 'DFF')
+N_MARK_T = 45          # circulos por curva en los paneles de tiempo
+N_MARK_W = 150         # circulos por curva en la FFT power (ademas de los picos)
+
+
+def klabel(K):
+    """Igual que klabel de llg_two_moments.jl: 5e-3 -> +5e-3, -0.01 -> -1e-2, 0 -> 0."""
+    if K == 0:
+        return '0'
+    e = math.floor(math.log10(abs(K)) + 1e-9)
+    m = abs(K) / 10 ** e
+    ms = str(round(m)) if abs(m - round(m)) < 1e-9 else '%g' % m
+    return ('+' if K > 0 else '-') + ms + 'e' + str(e)
+
+
+def leer_llg(llgdir, tag, a, b, lab):
+    txt = open(os.path.join(llgdir, 'params_llg.txt'), encoding='utf-8').read()
+    num = lambda k: float(re.search(r'(?<![\w])' + k + r'\s*=\s*([-+0-9.eE]+)', txt).group(1))
+    td = re.search(r'tdnegf = (.*)', txt).group(1).strip()
+    if 'anisotropy_output' not in td:
+        raise SystemExit(f'{llgdir}: la eLLG partio de {td}, que no es la corrida de TDNEGF con anisotropia; '
+                         'relanzala con run_llg_aniso.sh (TD_ANISO=1)')
+    if not os.path.isdir(td):
+        # ruta del cluster: la misma carpeta en esta maquina
+        rest = re.sub(r'^setup\d+_', '', tag)
+        td = os.path.join(TD_ANISO_ROOT, f'F{a}-{b}', rest + '_buf4_adyn0p0', f'K_{lab}')
+    return dict(Omega=num('Omega'), K=num('K'), tdnegf=os.path.normpath(td))
+
+
+def leer_td_K(td):
+    txt = open(os.path.join(td, 'params.txt'), encoding='utf-8').read()
+    m = re.search(r'^K = ([-+0-9.eE]+)', txt, re.M)
+    est = open(os.path.join(td, 'estado.txt'), encoding='utf-8').read().strip() \
+        if os.path.isfile(os.path.join(td, 'estado.txt')) else 'sin estado.txt'
+    return (float(m.group(1)) if m else None), est
+
+
+def _circulos(ax, x, y, col, n_mark, extra=None):
+    x = np.asarray(x); y = np.asarray(y)
+    idx = np.arange(0, len(x), max(1, len(x) // n_mark))
+    if extra is not None:
+        idx = np.union1d(idx, extra)
+    ax.plot(x[idx], y[idx], ls='none', marker='o', mfc='none', mec=col, ms=FF['ms'], mew=FF['mew'], zorder=3)
+
+
+def _picos(w, P, piso, ancho=0.2):
+    """Indices de los picos de P (maximo en ±ancho Omega y por encima de piso), para que los circulos
+    de TDNEGF caigan justo en el maximo y no se salten el pico al submuestrear."""
+    h = max(1, int(round(ancho / (w[1] - w[0]))))
+    out = []
+    for i in range(1, len(P) - 1):
+        if P[i] > piso and P[i] == P[max(0, i - h):i + h + 1].max():
+            out.append(i)
+    return np.array(out, dtype=int)
+
+
+def _banda_libre(ys, lo, hi, alto=0.22, margen=0.04):
+    """Centro (fraccion del eje) de la franja horizontal de altura `alto` con menos puntos de las curvas,
+    y la fraccion de puntos que caen en ella."""
+    f = (np.concatenate(ys) - lo) / (hi - lo)
+    cand = np.linspace(margen + alto / 2, 1 - margen - alto / 2, 60)
+    cnt = np.array([np.mean(np.abs(f - c) < alto / 2) for c in cand])
+    k = int(np.argmin(cnt))
+    return cand[k], cnt[k]
+
+
+def main():
+    ap = argparse.ArgumentParser(description='TDNEGF+LLG con anisotropia frente a la eLLG: M_i(t) y su PSD.')
+    ap.add_argument('--tag', default='setup2_gso0p1_jsd0p2_th10deg_Om0p005')
+    ap.add_argument('--sites', default='1,2')
+    ap.add_argument('--K', required=True, type=float)
+    ap.add_argument('--last', type=float, default=5.0, help='periodos de los paneles de tiempo')
+    ap.add_argument('--psd-periods', type=float, default=30.0, help='periodos finales para la PSD')
+    ap.add_argument('--wmax', type=float, default=5.0, help='omega/Omega maximo de la FFT power (armonicos 1..4 visibles)')
+    ap.add_argument('--ymin', type=float, default=1e-9, help='limite inferior del eje de la FFT power')
+    ap.add_argument('--pad', type=int, default=1,
+                    help='relleno con ceros de la PSD (1: sin relleno; la ventana es un numero entero de periodos y los\n'
+                         'armonicos caen en los bins, sin lobulos laterales que ensucien la escala log)')
+    ap.add_argument('--keep-dc', action='store_true', help='no restar la media antes de la PSD')
+    ap.add_argument('--formats', default='jpg,svg,pdf')
+    args = ap.parse_args()
+    formats = [f.strip() for f in args.formats.split(',') if f.strip()]
+    a, b = (int(s) for s in args.sites.split(','))
+    lab = klabel(args.K)
+    llgdir = os.path.join(HERE, 'anisotropy_output', f'F{a}-{b}', args.tag, f'K_{lab}')
+    p = leer_llg(llgdir, args.tag, a, b, lab)
+    td = p['tdnegf']
+    if not math.isclose(p['K'], args.K, rel_tol=1e-9):
+        raise SystemExit(f'{llgdir}: K de la eLLG = {p["K"]}, se pidio {args.K}')
+    Ktd, estado = leer_td_K(td)
+    if Ktd is None or not math.isclose(Ktd, args.K, rel_tol=1e-9):
+        raise SystemExit(f'{td}: K de TDNEGF = {Ktd}, se pidio {args.K}')
+    Om = p['Omega']; T = 2 * np.pi / Om
+
+    geo = pd.read_csv(os.path.join(td, 'geometry.csv'))
+    sD = int(geo.loc[geo.role == 'D', 'site'].iloc[0])
+    mF = [int(geo.loc[geo.site == sD + d, 'm'].iloc[0]) for d in (a, b)]     # columnas de F1, F2 en TDNEGF
+    D = pd.read_csv(os.path.join(td, 'spins_t.csv')).sort_values('t')
+    L = pd.read_csv(os.path.join(llgdir, 'spins_t_llg.csv')).sort_values('t')
+    tD, tL = D['t'].max(), L['t'].max()
+    shift = round((tL - tD) / T) * T                                         # entero de periodos
+    t_ini = tD - args.last * T
+    t_psd = tD - args.psd_periods * T
+    if t_psd + shift < L['t'].min() - 1e-6:
+        raise SystemExit(f'spins_t_llg.csv no cubre los ultimos {args.psd_periods:g} periodos '
+                         '(corre la eLLG con --save-last mayor)')
+    print(f'{os.path.relpath(llgdir, HERE)}: TDNEGF hasta el periodo {(tD - D["t"].min()) / T:.1f} '
+          f'(estado: {estado}); eLLG corrida {round(shift / T)}T')
+
+    Dw = D[D['t'] >= t_ini - 1e-6]
+    Lw = L[(L['t'] >= t_ini + shift - 1e-6) & (L['t'] <= tD + shift + 1e-6)]
+    xD, xL = ((Dw['t'] - t_ini) / T).to_numpy(), ((Lw['t'] - shift - t_ini) / T).to_numpy()
+    MD = [Dw[[f'M{m}_{c}' for c, _ in COMP]].to_numpy() for m in mF]
+    ML = [Lw[[f'M{m}_{c}' for c, _ in COMP]].to_numpy() for m in (2, 3)]
+    for k, s in enumerate((a, b)):
+        err = max(np.abs(np.interp(xD, xL, ML[k][:, c]) - MD[k][:, c]).max() for c in range(3))
+        print(f'  M_{s}: max|eLLG - TDNEGF| en la ventana = {err:.2e}')
+
+    # PSD en la misma ventana final de las dos
+    Dp = D[D['t'] > t_psd + 1e-6]
+    Lp = L[(L['t'] > t_psd + shift + 1e-6) & (L['t'] <= tD + shift + 1e-6)]
+    # sin la media (salvo --keep-dc): el pico en omega = 0 solo repite el valor medio, que ya se ve en
+    # (a) y (b), y su fuga tapa las lineas de baja frecuencia
+    sig = (lambda x: x) if args.keep_dc else (lambda x: x - x.mean())
+    PD = [[psd(Dp['t'].to_numpy(), sig(Dp[f'M{m}_{c}'].to_numpy()), Om, 'hann', args.pad, args.wmax)
+           for c, _ in COMP] for m in mF]
+    PL = [[psd(Lp['t'].to_numpy(), sig(Lp[f'M{m}_{c}'].to_numpy()), Om, 'hann', args.pad, args.wmax)
+           for c, _ in COMP] for m in (2, 3)]
+    for k, s in enumerate((a, b)):
+        for c, (nm, _) in enumerate(COMP):
+            (wd, Pd), (wl, Pl) = PD[k][c], PL[k][c]
+            vals = '   '.join(f'{n}Ω: {np.interp(n, wd, Pd):.2e} / {np.interp(n, wl, Pl):.2e}' for n in range(1, int(args.wmax)))
+            print(f'  PSD M_{s}^{nm} (TDNEGF / eLLG)  {vals}')
+    print(f'  PSD: ultimos {args.psd_periods:g} periodos (resolucion {1 / args.psd_periods:.3f} Ω)')
+
+    # ---------------------------------------------------------------- figura
+    ls = dict(ls='-', lw=FF['lw'])
+    fig, axes = plt.subplots(2, 2, figsize=(10, 9))
+    (pa, pb), (pc, pd_) = axes
+    for ax, Md, Ml in ((pa, MD[0], ML[0]), (pc, MD[1], ML[1])):
+        for c, (_, col) in enumerate(COMP):
+            _circulos(ax, xD, Md[:, c], col, N_MARK_T)
+            ax.plot(xL, Ml[:, c], color=col, zorder=4, **ls)
+        ax.set_xlim(0.0, args.last); ax.set_xticks(np.arange(0, int(args.last) + 1))
+        ax.set_ylim(-1.15, 1.15); ax.set_yticks([-1, 0, 1])
+        ax.yaxis.set_major_formatter(FuncFormatter(lambda v, _: rf'${v:g}$'))
+    pmax = max(P.max() for blk in (PD, PL) for comp in blk for _, P in comp)
+    for ax, Pd, Pl in ((pb, PD[0], PL[0]), (pd_, PD[1], PL[1])):
+        for c, (_, col) in enumerate(COMP):
+            (wd, P1), (wl, P2) = Pd[c], Pl[c]
+            _circulos(ax, wd, P1, col, N_MARK_W, extra=_picos(wd, P1, args.ymin))
+            ax.plot(wl, P2, color=col, zorder=4, **ls)
+        for n in range(1, int(args.wmax) + 1):
+            ax.axvline(n, color='0.5', ls=':', lw=1.2, zorder=1)
+        ax.set_yscale('log')
+        ax.set_ylim(args.ymin, pmax * 10)
+        # ticks en 10^{-2n}: 10^0, 10^-2, 10^-4, ...
+        ax.yaxis.set_major_locator(FixedLocator([10.0 ** (-2 * n) for n in range(0, 15)]))
+        ax.yaxis.set_minor_locator(NullLocator())
+        ax.set_xlim(0.0, args.wmax); ax.set_xticks(np.arange(0, int(args.wmax) + 1))
+
+    pa.set_ylabel(rf'$\mathrm{{M}}_{{{a}}}^{{\alpha}}$', fontsize=FF['tick'])
+    pc.set_ylabel(rf'$\mathrm{{M}}_{{{b}}}^{{\alpha}}$', fontsize=FF['tick'])
+    for ax in (pb, pd_):
+        ax.set_ylabel(r'$\mathrm{FFT\ Power\ (a.u.)}$', fontsize=FF['tick'])
+    for ax, letra in zip((pa, pb, pc, pd_), ('(a)', '(b)', '(c)', '(d)')):
+        ax.text(1.0, 1.015, letra, transform=ax.transAxes, ha='right', va='bottom', fontsize=FF['tick'])
+        _fmt_axes(ax)
+        ax.tick_params(axis='both', labelsize=FF['tick'], size=FF['tick_len'], width=FF['tick_w'], pad=2)
+        ax.yaxis.labelpad = 1 if ax in (pa, pc) else 5          # las potencias de 10 son mas anchas
+        for sp in ax.spines.values():
+            sp.set_linewidth(FF['spine'])
+
+    # leyendas en (a), en la franja horizontal con menos puntos de las curvas; si no hay hueco,
+    # se abre espacio arriba
+    yc, ocup = _banda_libre([MD[0].ravel(), ML[0].ravel()], -1.15, 1.15)
+    if ocup > 0.02:
+        lo, hi = -1.15, 2.0
+        pa.set_ylim(lo, hi)
+        yc = (0.5 * (1.15 + hi) - lo) / (hi - lo)
+    colr = ['black', SPIN_COLORS['sx'], SPIN_COLORS['sy'], SPIN_COLORS['sz']]
+    labs = [r'$\alpha=$', r'x,', r'y,', r'z']
+    pa.add_artist(pa.legend([Line2D([], [], ls='none') for _ in labs], labs, loc='center',
+                            bbox_to_anchor=(0.5, yc + 0.06), ncol=len(labs), frameon=False, fontsize=FF['alpha'],
+                            handlelength=0.0, handletextpad=0.0, columnspacing=0.45, labelcolor=colr))
+    pa.legend(handles=[Line2D([], [], ls='none', marker='o', mfc='none', mec='k', ms=FF['ms'], mew=FF['mew'],
+                              label='TDNEGF+LLG'),
+                       Line2D([], [], color='k', **ls, label='eLLG')],
+              loc='center', bbox_to_anchor=(0.5, yc - 0.06), ncol=2, fontsize=FF['legend'] - 1, frameon=False,
+              handlelength=0.8, columnspacing=0.3, handletextpad=0.25, borderaxespad=0.0)
+
+    # una etiqueta de x por columna, solo abajo: tiempo (a, c) y frecuencia (b, d)
+    pc.set_xlabel(TLAB, fontsize=FF['tick'])
+    pd_.set_xlabel(WLAB, fontsize=FF['tick'])
+    fig.tight_layout(h_pad=0.0, w_pad=0.15)
+    # una sola etiqueta "FFT Power (a.u.)", centrada entre (b) y (d)
+    fig.canvas.draw()
+    qb, qd = pb.get_position(), pd_.get_position()
+    bb = pb.yaxis.label.get_window_extent()
+    # el ancla de la ylabel (va='bottom', girada 90°) es su borde derecho
+    x_ax = pb.transAxes.inverted().transform((bb.x1, 0.0))[0]
+    pd_.set_ylabel('')
+    pb.yaxis.set_label_coords(x_ax, (0.5 * (qd.y0 + qb.y1) - qb.y0) / qb.height)
+
+    outdir = os.path.join(HERE, 'anisotropy_output', f'F{a}-{b}', args.tag, 'figures')
+    os.makedirs(outdir, exist_ok=True)
+    for ext in formats:
+        path = os.path.join(outdir, f'M_psd_{a}-{b}_cmp_K_{lab}.{ext}')
+        fig.savefig(path, bbox_inches='tight', dpi=300)
+        print(f'  -> {path}')
+    plt.close(fig)
+
+
+if __name__ == '__main__':
+    main()

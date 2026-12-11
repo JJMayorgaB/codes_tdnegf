@@ -300,6 +300,10 @@ function main(args = ARGS)
         for (k, v, w) in (("j_sd", tp["j_sd"], Jsd), ("Ω", tp["Ω"], Ω), ("θ_max", deg2rad(tp["θ_max"]), θ), ("γso", tp["γso"], γso))
             abs(v - w) ≤ 1e-9 * max(1.0, abs(w)) || error("parametro $k distinto en TDNEGF ($v) y en el analitico ($w)")
         end
+        # corridas de TDNEGF con anisotropia (run_aniso.jl): su K tiene que ser el de la eLLG
+        # (las de output/ no tienen K: son las de K = 0 que se usan como estado inicial del barrido)
+        haskey(tp, "K") && (abs(tp["K"] - K) ≤ 1e-12 * max(1.0, abs(K)) ||
+                            error("K distinto en TDNEGF ($(tp["K"])) y en la eLLG ($K)"))
         t_on = tp["t_relax"]                                   # t_on = t_relax en params.txt
         dtout = get(tp, "Δt_out", dtout)
         geo = readdlm(joinpath(tdir, "geometry.csv"), ',', String; skipstart = 1)
