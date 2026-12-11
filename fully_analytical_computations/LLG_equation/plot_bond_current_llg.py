@@ -141,15 +141,21 @@ def figura_final(llgdir, p, td, T, t_ini, tD, shift, cur01, cur12, a, b, last, o
     # exponente x10^-3 de las corrientes apenas mas arriba del marco (defecto: 5 pt)
     for ax in (pc, pd_):
         ax.yaxis.OFFSETTEXTPAD = 7
+    # leyendas de (a) centradas entre el minimo de las curvas x, z y la linea de y
+    yxz = np.concatenate([Dw[f'M{ms[1]}_{c}'].to_numpy() for c in 'xz'] + [Lw[f'M2_{c}'].to_numpy() for c in 'xz'])
+    yy = np.concatenate([Dw[f'M{ms[1]}_y'].to_numpy(), Lw['M2_y'].to_numpy()])
+    lo, hi = pa.get_ylim()
+    ylo, yhi = sorted((yy.mean(), yxz.min() if yy.mean() < yxz.min() else yxz.max()))
+    yc = (0.5 * (ylo + yhi) - lo) / (hi - lo)                                    # centro en fraccion del eje
     lab = [r'$\alpha=$', r'x,', r'y,', r'z']
     colr = ['black', SPIN_COLORS['sx'], SPIN_COLORS['sy'], SPIN_COLORS['sz']]
     pa.add_artist(pa.legend([Line2D([], [], ls='none') for _ in lab], lab, loc='center',
-                            bbox_to_anchor=(0.5, 0.37), ncol=len(lab), frameon=False, fontsize=FF['alpha'],
+                            bbox_to_anchor=(0.5, yc + 0.075), ncol=len(lab), frameon=False, fontsize=FF['alpha'],
                             handlelength=0.0, handletextpad=0.0, columnspacing=0.45, labelcolor=colr))
     pa.legend(handles=[Line2D([], [], ls='none', marker='o', mfc='none', mec='k', ms=FF['ms'], mew=FF['mew'],
                               label='TDNEGF+LLG'),
                        Line2D([], [], color='k', **ls, label='eLLG')],
-              loc='center', bbox_to_anchor=(0.5, 0.22), ncol=2, fontsize=FF['legend'], frameon=False,
+              loc='center', bbox_to_anchor=(0.5, yc - 0.075), ncol=2, fontsize=FF['legend'], frameon=False,
               handlelength=1.0, columnspacing=0.5, handletextpad=0.3)
     # una sola etiqueta de tiempo, centrada bajo los dos paneles de abajo
     fig.tight_layout(rect=(0, 0.03, 1, 1), h_pad=0.0, w_pad=0.15)         # paneles mas juntos (0.15 x 20 pt = 3 pt)
