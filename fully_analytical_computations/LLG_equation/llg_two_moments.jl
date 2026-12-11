@@ -39,8 +39,8 @@ Entradas (sitios a, b del analitico; el indice 1 de la LLG es a y el 2 es b):
         params.txt  -> t_on, t_rise, Δt_out (y control de J_sd, Ω, θ, γ_SO)
         spins_t.csv -> condicion inicial en t0 = primera muestra con t ≥ t_on + t_rise
 
-Salidas en output/<tag>/F<a>-<b>[_ic<etiqueta>]/ (junto a este script); con --K ≠ 0 en
-anisotropy_output/<tag>/K_<±me±n>[_ic<etiqueta>]/ (p. ej. K_-1e-3, K_+5e-2):
+Salidas en output/<tag>/F<a>-<b>[_ic<etiqueta>]/ (junto a este script); con --K ≠ 0 o --aniso-out en
+anisotropy_output/F<a>-<b>/<tag>/K_<±me±n>[_ic<etiqueta>]/ (p. ej. K_-1e-3, K_+5e-2, K_0):
     spins_t_llg.csv    t, M1_x..M3_z: M1 = D (analitico), M2 = F1, M3 = F2 en el laboratorio
                        (mismo formato que spins_t.csv de TDNEGF)
     spins_rot_llg.csv  lo mismo en el marco rotante (M̄)
@@ -53,8 +53,10 @@ Uso:
         [--t0 T] [--ton T]                   # sin TDNEGF: t0 = 0, t_on = 0
         [--periods 100 | --tfinal T]         # duracion desde t0 (defecto 100 periodos)
         [--dt 1.0] [--dtout 2.0] [--diag-window 4] [--outdir RUTA] [--overwrite]
-        [--K 0.0]                            # anisotropia -K Σ (M^z)^2 de los F; con K ≠ 0 la salida va a
-                                             # anisotropy_output/<tag>/K_<±me±n>/ (p. ej. K_-1e-3, K_+5e-2)
+        [--K 0.0]                            # anisotropia -K Σ (M^z)^2 de los F; con K ≠ 0 (o con --aniso-out)
+                                             # la salida va a anisotropy_output/F<a>-<b>/<tag>/K_<±me±n>/
+                                             # (p. ej. K_-1e-3, K_+5e-2, K_0)
+        [--save-last N]                      # escribe solo los ultimos N periodos en los CSV
         [--cutoff-coef] [--cutoff-value 1e-4]  # o CUTOFF_COEF=true: anula los coeficientes de
                                              # intercambio, damping y s̄ con |valor| < cutoff
                                              # (pares por partes S y A); la salida va a la misma carpeta
@@ -206,6 +208,7 @@ end
 
 "Etiqueta de K para la carpeta: 1e-3 -> +1e-3, -0.05 -> -5e-2."
 function klabel(K::Float64)
+    K == 0.0 && return "0"
     e = floor(Int, log10(abs(K)) + 1e-9)
     m = abs(K) / 10.0^e
     ms = isapprox(m, round(m); atol = 1e-9) ? string(round(Int, m)) : @sprintf("%g", m)
@@ -222,8 +225,10 @@ end
 function main(args = ARGS)
     opt = Dict("--tag" => "", "--sites" => "", "--tdnegf" => "", "--ic" => "", "--t0" => "",
                "--tfinal" => "", "--periods" => "100", "--ton" => "", "--dt" => "1.0", "--dtout" => "2.0",
-               "--diag-window" => "4", "--outdir" => "", "--cutoff-value" => "1e-4", "--K" => "0.0")
+               "--diag-window" => "4", "--outdir" => "", "--cutoff-value" => "1e-4", "--K" => "0.0",
+               "--save-last" => "")
     overwrite = false
+    aniso_out = false
     cutoff_coef = lowercase(get(ENV, "CUTOFF_COEF", "false")) in ("true", "1", "yes")
     i = 1
     while i ≤ length(args)
@@ -232,6 +237,8 @@ function main(args = ARGS)
             overwrite = true; i += 1
         elseif a == "--cutoff-coef"
             cutoff_coef = true; i += 1
+        elseif a == "--aniso-out"
+            aniso_out = true; i += 1
         elseif haskey(opt, a) && i < length(args)
             opt[a] = args[i+1]; i += 2
         else
@@ -327,10 +334,10 @@ function main(args = ARGS)
     model = Model(Jsd, Ω, θ, A, D, s, K, t_on)
     outdir = if !isempty(opt["--outdir"])
         opt["--outdir"]
-    elseif K == 0.0
+    elseif K == 0.0 && !aniso_out
         joinpath(HERE, "output", tag, "F$a-$b" * ic_label(ic))
-    else                                                          # anisotropy_output/<tag>/K_±me±n
-        joinpath(HERE, "anisotropy_output", tag, "K_" * klabel(K) * ic_label(ic))
+    else                                                          # anisotropy_output/F<a>-<b>/<tag>/K_±me±n
+        joinpath(HERE, "anisotropy_output", "F$a-$b", tag, "K_" * klabel(K) * ic_label(ic))
     end
     f_lab = joinpath(outdir, "spins_t_llg.csv"); f_rot = joinpath(outdir, "spins_rot_llg.csv")
     if isfile(f_lab) && !overwrite
@@ -390,11 +397,13 @@ function main(args = ARGS)
     end
     foreach(l -> println("  ", l), diaglines)
 
-    # ---- salida
+    # ---- salida (con --save-last N solo los ultimos N periodos)
     hdr = "t,M1_x,M1_y,M1_z,M2_x,M2_y,M2_z,M3_x,M3_y,M3_z"
+    keep = isempty(opt["--save-last"]) ? collect(axes(traj, 1)) :
+           findall(≥(traj[end, 1] - parse(Float64, opt["--save-last"]) * T - 1e-9), traj[:, 1])
     open(f_lab, "w") do io
         println(io, hdr)
-        for k in axes(traj, 1)
+        for k in keep
             t = traj[k, 1]; R = Ry(Ω * (t - t_on))
             v = vcat(R * MbD, R * traj[k, 2:4], R * traj[k, 5:7])
             println(io, join([@sprintf("%.10g", t); [@sprintf("%.15e", x) for x in v]], ','))
@@ -402,7 +411,7 @@ function main(args = ARGS)
     end
     open(f_rot, "w") do io
         println(io, hdr)
-        for k in axes(traj, 1)
+        for k in keep
             v = vcat(MbD, traj[k, 2:7])
             println(io, join([@sprintf("%.10g", traj[k, 1]); [@sprintf("%.15e", x) for x in v]], ','))
         end
@@ -415,6 +424,8 @@ function main(args = ARGS)
         println(io, "tdnegf = ", tdir)
         @printf(io, "t_on = %.15g   t0 = %.15g   t_final = %.15g   T = %.15g\n", t_on, t0, t0 + nout * dtout, T)
         @printf(io, "dt = %.15g   dtout = %.15g   ic = %s\n", h, dtout, ic)
+        println(io, "CSV: ", isempty(opt["--save-last"]) ? "toda la evolucion" :
+                "solo los ultimos " * opt["--save-last"] * " periodos (la integracion y los diagnosticos usan toda la evolucion)")
         @printf(io, "K = %.15g   (anisotropia H_K = -K Σ (M^z)^2 de los F en el laboratorio; K > 0 eje facil z, K < 0 plano facil xy)\n", K)
         @printf(io, "Mbar1(t0) = %s\nMbar2(t0) = %s\n", string(Mb0[1]), string(Mb0[2]))
         @printf(io, "sbar1 = %s\nsbar2 = %s\n", string(s[1]), string(s[2]))
