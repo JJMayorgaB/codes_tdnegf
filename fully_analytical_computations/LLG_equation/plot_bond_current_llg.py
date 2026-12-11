@@ -118,12 +118,12 @@ def figura_final(llgdir, p, td, T, t_ini, tD, shift, cur01, cur12, a, b, last, o
                 ax.plot(xL, ISL[:, k], color=col, zorder=4, **ls)
         A = np.abs(ISD).max() if xL is None else np.abs(np.concatenate([ISL, ISD])).max()
         ax.set_ylim(-1.3 * A, 1.3 * A)
-    pa.set_ylabel(rf'$M_{{{a}}}^{{\alpha}}(t)$', fontsize=FF['label'])
-    pb.set_ylabel(rf'$M_{{{b}}}^{{\alpha}}(t)$', fontsize=FF['label'])
-    pc.set_ylabel(rf'$I_{{0\to{a}}}^{{S_{{\alpha}}}}(t)$', fontsize=FF['label'])
-    pd_.set_ylabel(rf'$I_{{{a}\to{b}}}^{{S_{{\alpha}}}}(t)$', fontsize=FF['label'])
+    pa.set_ylabel(rf'$M_{{{a}}}^{{\alpha}}(t)$', fontsize=FF['tick'])
+    pb.set_ylabel(rf'$M_{{{b}}}^{{\alpha}}(t)$', fontsize=FF['tick'])
+    pc.set_ylabel(rf'$I_{{0\to{a}}}^{{S_{{\alpha}}}}(t)$', fontsize=FF['tick'])
+    pd_.set_ylabel(rf'$I_{{{a}\to{b}}}^{{S_{{\alpha}}}}(t)$', fontsize=FF['tick'])
     for ax, lab in zip((pa, pb, pc, pd_), ('(a)', '(b)', '(c)', '(d)')):
-        ax.text(1.0, 1.015, lab, transform=ax.transAxes, ha='right', va='bottom', fontsize=FF['site'])
+        ax.text(1.0, 1.015, lab, transform=ax.transAxes, ha='right', va='bottom', fontsize=FF['tick'])
         ax.axhline(0.0, color='0.5', ls=':', lw=1.5, zorder=1)
         ax.set_xlim(0.0, last); ax.set_xticks(np.arange(0, int(last) + 1))
         _fmt_axes(ax)
@@ -131,19 +131,26 @@ def figura_final(llgdir, p, td, T, t_ini, tD, shift, cur01, cur12, a, b, last, o
         for sp in ax.spines.values():
             sp.set_linewidth(FF['spine'])
         _sci_yaxis(ax, fontsize=FF['offset'])
-    for ax in (pc, pd_):
-        ax.set_xlabel(TLAB, fontsize=FF['label'])
     lab = [r'$\alpha=$', r'x,', r'y,', r'z']
     colr = ['black', SPIN_COLORS['sx'], SPIN_COLORS['sy'], SPIN_COLORS['sz']]
     pa.add_artist(pa.legend([Line2D([], [], ls='none') for _ in lab], lab, loc='center',
-                            bbox_to_anchor=(0.5, 0.42), ncol=len(lab), frameon=False, fontsize=FF['alpha'],
+                            bbox_to_anchor=(0.5, 0.37), ncol=len(lab), frameon=False, fontsize=FF['alpha'],
                             handlelength=0.0, handletextpad=0.0, columnspacing=0.45, labelcolor=colr))
     pa.legend(handles=[Line2D([], [], ls='none', marker='o', mfc='none', mec='k', ms=FF['ms'], mew=FF['mew'],
                               label='TDNEGF+LLG'),
                        Line2D([], [], color='k', **ls, label='eLLG')],
               loc='center', bbox_to_anchor=(0.5, 0.22), ncol=2, fontsize=FF['legend'], frameon=False,
               handlelength=1.2, columnspacing=0.8, handletextpad=0.3)
-    _save(fig, outdir, f'M{a}_current_bond_{a}-{b}_cmp', formats)
+    # una sola etiqueta de tiempo, centrada bajo los dos paneles de abajo
+    fig.tight_layout(rect=(0, 0.03, 1, 1))
+    fig.text(0.5 * (pc.get_position().x0 + pd_.get_position().x1), 0.0, TLAB, ha='center', va='bottom',
+             fontsize=FF['tick'])
+    os.makedirs(outdir, exist_ok=True)
+    for ext in formats:
+        path = os.path.join(outdir, f'M{a}_current_bond_{a}-{b}_cmp.{ext}')
+        fig.savefig(path, bbox_inches='tight', dpi=300)
+        print(f'  -> {path}')
+    plt.close(fig)
 
 
 def main():
