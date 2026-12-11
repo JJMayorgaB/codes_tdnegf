@@ -17,7 +17,13 @@ cinematico da +(Ω/J_sd) ŷ dentro del corchete.
 Como ∂_t M̄ aparece a los dos lados (D_t), en cada evaluacion se resuelve el sistema
 lineal 6x6
     ∂_t M̄_i - J_sd M̄_i × Σ_j 𝒟̄_ij ∂_t M̄_j = J_sd M̄_i × B_i,
-    B_i = s̄_i + (Ω/J_sd) ŷ + Σ_j ( 𝒜̄_ij M̄_j + Ω 𝒟̄_ij (ŷ × M̄_j) ).
+    B_i = s̄_i + (Ω/J_sd) ŷ + Σ_j ( 𝒜̄_ij M̄_j + Ω 𝒟̄_ij (ŷ × M̄_j) ) + (2K/J_sd)(ē(t)·M̄_i) ē(t).
+
+Anisotropia uniaxial en z de los F (opcional, --K), H_K = -K Σ_{j∈F} (M_j^z)^2 en el laboratorio
+(K > 0: eje facil z; K < 0: plano facil xy). Campo efectivo 2K M_j^z ẑ; en el marco rotante
+(M_j = R_y(Ωt) M̄_j, t = t_lab - t_on) es 2K (ē·M̄_j) ē con ē(t) = R_y(-Ωt) ẑ = (-sin Ωt, 0, cos Ωt):
+la LLG deja de ser autonoma. Como ẑ ⊥ ŷ (eje del Rashba), con K ≠ 0 el SOC deja de ser gauge.
+La anisotropia es clasica: no cambia el kernel (𝒜̄, 𝒟̄, s̄).
 
 Duracion: por defecto 100 periodos desde t0 (--periods N o --tfinal T), independiente
 de la duracion de TDNEGF. Convergencia al atractor (punto fijo o ciclo limite): al final
@@ -33,7 +39,8 @@ Entradas (sitios a, b del analitico; el indice 1 de la LLG es a y el 2 es b):
         params.txt  -> t_on, t_rise, Δt_out (y control de J_sd, Ω, θ, γ_SO)
         spins_t.csv -> condicion inicial en t0 = primera muestra con t ≥ t_on + t_rise
 
-Salidas en output/<tag>/F<a>-<b>[_ic<etiqueta>]/ (junto a este script):
+Salidas en output/<tag>/F<a>-<b>[_ic<etiqueta>]/ (junto a este script); con --K ≠ 0 en
+anisotropy_output/<tag>/K_<±me±n>[_ic<etiqueta>]/ (p. ej. K_-1e-3, K_+5e-2):
     spins_t_llg.csv    t, M1_x..M3_z: M1 = D (analitico), M2 = F1, M3 = F2 en el laboratorio
                        (mismo formato que spins_t.csv de TDNEGF)
     spins_rot_llg.csv  lo mismo en el marco rotante (M̄)
@@ -46,6 +53,8 @@ Uso:
         [--t0 T] [--ton T]                   # sin TDNEGF: t0 = 0, t_on = 0
         [--periods 100 | --tfinal T]         # duracion desde t0 (defecto 100 periodos)
         [--dt 1.0] [--dtout 2.0] [--diag-window 4] [--outdir RUTA] [--overwrite]
+        [--K 0.0]                            # anisotropia -K Σ (M^z)^2 de los F; con K ≠ 0 la salida va a
+                                             # anisotropy_output/<tag>/K_<±me±n>/ (p. ej. K_-1e-3, K_+5e-2)
         [--cutoff-coef] [--cutoff-value 1e-4]  # o CUTOFF_COEF=true: anula los coeficientes de
                                              # intercambio, damping y s̄ con |valor| < cutoff
                                              # (pares por partes S y A); la salida va a la misma carpeta
@@ -155,15 +164,22 @@ struct Model
     A::Matrix{Matrix{Float64}}          # A[i,j] = 𝒜̄_ij (3x3)
     D::Matrix{Matrix{Float64}}          # D[i,j] = 𝒟̄_ij (3x3)
     s::Vector{Vector{Float64}}          # s̄_i
+    K::Float64                          # anisotropia -K Σ (M^z)^2 (laboratorio)
+    t_on::Float64                       # fase cero del driver: t de Floquet = t - t_on
 end
 
-"∂_t M̄ (vector de 6: M̄_1, M̄_2) resolviendo el sistema lineal 6x6."
-function rhs(m::Model, M::Vector{Float64})
+"∂_t M̄ (vector de 6: M̄_1, M̄_2) en el tiempo t (laboratorio) resolviendo el sistema lineal 6x6."
+function rhs(m::Model, M::Vector{Float64}, t::Float64)
     Mv = (M[1:3], M[4:6])
     L = Matrix{Float64}(I, 6, 6)
     r = zeros(6)
+    φ = m.Ω * (t - m.t_on)
+    ē = [-sin(φ), 0.0, cos(φ)]                                   # R_y(-Ωt) ẑ en el marco rotante
     for i in 1:2
         Bi = m.s[i] + (m.Ω / m.Jsd) * YHAT
+        if m.K != 0.0
+            Bi += (2m.K / m.Jsd) * dot(ē, Mv[i]) * ē               # anisotropia -K (M^z)^2
+        end
         for j in 1:2
             Bi += m.A[i, j] * Mv[j] + m.Ω * (m.D[i, j] * cross(YHAT, Mv[j]))
             L[3i-2:3i, 3j-2:3j] .-= m.Jsd .* (cx(Mv[i]) * m.D[i, j])
@@ -173,11 +189,11 @@ function rhs(m::Model, M::Vector{Float64})
     return L \ r
 end
 
-function rk4_step(m::Model, M::Vector{Float64}, h::Float64)
-    k1 = rhs(m, M)
-    k2 = rhs(m, M .+ (h / 2) .* k1)
-    k3 = rhs(m, M .+ (h / 2) .* k2)
-    k4 = rhs(m, M .+ h .* k3)
+function rk4_step(m::Model, M::Vector{Float64}, t::Float64, h::Float64)
+    k1 = rhs(m, M, t)
+    k2 = rhs(m, M .+ (h / 2) .* k1, t + h / 2)
+    k3 = rhs(m, M .+ (h / 2) .* k2, t + h / 2)
+    k4 = rhs(m, M .+ h .* k3, t + h)
     return M .+ (h / 6) .* (k1 .+ 2 .* k2 .+ 2 .* k3 .+ k4)
 end
 
@@ -186,6 +202,14 @@ function parse_vec(s::AbstractString)
     v = parse.(Float64, split(strip(s), ','))
     length(v) == 3 || error("vector mal formado: '$s'")
     return v ./ norm(v)
+end
+
+"Etiqueta de K para la carpeta: 1e-3 -> +1e-3, -0.05 -> -5e-2."
+function klabel(K::Float64)
+    e = floor(Int, log10(abs(K)) + 1e-9)
+    m = abs(K) / 10.0^e
+    ms = isapprox(m, round(m); atol = 1e-9) ? string(round(Int, m)) : @sprintf("%g", m)
+    return (K > 0 ? "+" : "-") * ms * "e" * string(e)
 end
 
 function ic_label(ic::AbstractString)
@@ -198,7 +222,7 @@ end
 function main(args = ARGS)
     opt = Dict("--tag" => "", "--sites" => "", "--tdnegf" => "", "--ic" => "", "--t0" => "",
                "--tfinal" => "", "--periods" => "100", "--ton" => "", "--dt" => "1.0", "--dtout" => "2.0",
-               "--diag-window" => "4", "--outdir" => "", "--cutoff-value" => "1e-4")
+               "--diag-window" => "4", "--outdir" => "", "--cutoff-value" => "1e-4", "--K" => "0.0")
     overwrite = false
     cutoff_coef = lowercase(get(ENV, "CUTOFF_COEF", "false")) in ("true", "1", "yes")
     i = 1
@@ -249,7 +273,7 @@ function main(args = ARGS)
     sites = (a, b)
     A = [tensor3(el, sites[p], sites[q], NAMES_A) for p in 1:2, q in 1:2]
     D = [tensor3(el, sites[p], sites[q], NAMES_D) for p in 1:2, q in 1:2]
-    model = Model(Jsd, Ω, θ, A, D, s)
+    K = parse(Float64, opt["--K"])
     T = 2π / Ω
 
     # ---- TDNEGF
@@ -300,7 +324,14 @@ function main(args = ARGS)
         [parse_vec(v[1]), parse_vec(v[2])]
     end
 
-    outdir = isempty(opt["--outdir"]) ? joinpath(HERE, "output", tag, "F$a-$b" * ic_label(ic)) : opt["--outdir"]
+    model = Model(Jsd, Ω, θ, A, D, s, K, t_on)
+    outdir = if !isempty(opt["--outdir"])
+        opt["--outdir"]
+    elseif K == 0.0
+        joinpath(HERE, "output", tag, "F$a-$b" * ic_label(ic))
+    else                                                          # anisotropy_output/<tag>/K_±me±n
+        joinpath(HERE, "anisotropy_output", tag, "K_" * klabel(K) * ic_label(ic))
+    end
     f_lab = joinpath(outdir, "spins_t_llg.csv"); f_rot = joinpath(outdir, "spins_rot_llg.csv")
     if isfile(f_lab) && !overwrite
         println("ya existe $f_lab (usa --overwrite para recalcular)")
@@ -312,15 +343,15 @@ function main(args = ARGS)
     dt = parse(Float64, opt["--dt"])
     nsub = max(1, round(Int, dtout / dt)); h = dtout / nsub
     nout = floor(Int, (tf - t0) / dtout + 1e-9)
-    @printf("LLG F%d-%d  %s\n  J_sd=%.3g Ω=%.4g θ=%.1f°  t0=%.2f  t_final=%.2f (%.2f T)  h=%.3g  ic=%s\n",
-            a, b, tag, Jsd, Ω, rad2deg(θ), t0, t0 + nout * dtout, nout * dtout / T, h, ic)
+    @printf("LLG F%d-%d  %s\n  J_sd=%.3g Ω=%.4g θ=%.1f°  K=%g  t0=%.2f  t_final=%.2f (%.2f T)  h=%.3g  ic=%s\n",
+            a, b, tag, Jsd, Ω, rad2deg(θ), K, t0, t0 + nout * dtout, nout * dtout / T, h, ic)
     MbD = [0.0, cos(θ), sin(θ)]
     M = vcat(Mb0[1], Mb0[2])
     traj = zeros(nout + 1, 7); traj[1, 1] = t0; traj[1, 2:7] = M
     drift = 0.0; t1 = time()
     for k in 1:nout
-        for _ in 1:nsub
-            M = rk4_step(model, M, h)
+        for q in 1:nsub
+            M = rk4_step(model, M, t0 + (k - 1) * dtout + (q - 1) * h, h)
             for p in 0:1
                 nr = norm(M[3p+1:3p+3]); drift = max(drift, abs(nr - 1))
                 M[3p+1:3p+3] ./= nr
@@ -384,6 +415,7 @@ function main(args = ARGS)
         println(io, "tdnegf = ", tdir)
         @printf(io, "t_on = %.15g   t0 = %.15g   t_final = %.15g   T = %.15g\n", t_on, t0, t0 + nout * dtout, T)
         @printf(io, "dt = %.15g   dtout = %.15g   ic = %s\n", h, dtout, ic)
+        @printf(io, "K = %.15g   (anisotropia H_K = -K Σ (M^z)^2 de los F en el laboratorio; K > 0 eje facil z, K < 0 plano facil xy)\n", K)
         @printf(io, "Mbar1(t0) = %s\nMbar2(t0) = %s\n", string(Mb0[1]), string(Mb0[2]))
         @printf(io, "sbar1 = %s\nsbar2 = %s\n", string(s[1]), string(s[2]))
         for p in 1:2, q in 1:2
