@@ -12,8 +12,11 @@ mismo bond_H.csv de TDNEGF:
 Ademas imprime los controles: <sigma> en los sitios de los F y las componentes de rho^ij
 (Tr[rho], Tr[sigma^a rho]) contra TDNEGF.
 
-Figura en output/<tag>/F<a>-<b>/figures/:
-    current_bond_<a>-<b>_cmp   1x2 (5,4) por panel: carga | espin (TDNEGF circulos, LLG continua)
+Figuras en output/<tag>/F<a>-<b>/figures/:
+    current_bond_<a>-<b>_cmp      1x2 (5,4) por panel: carga | espin (TDNEGF circulos, LLG continua)
+    M<a>_current_bond_<a>-<b>_cmp 2x2 (5,4) por panel: (a) M_a^alpha(t), (b) M_b^alpha(t),
+                                  (c) I^{S_alpha}_{0->a}(t), (d) I^{S_alpha}_{a->b}(t)
+                                  (TDNEGF+LLG en circulos, eLLG en linea continua)
 
 Uso (desde LLG_equation):
     python plot_bond_current_llg.py --tag setup2_gso0p1_jsd0p2_th10deg_Om0p005 --sites 1,2
@@ -33,7 +36,8 @@ from matplotlib.lines import Line2D
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from plot_llg_two_moments import (leer_params, td_plot, td_handle, _etiqueta, _save,   # noqa: E402
-                                  COMP, TLAB, LS_LLG, _fmt_axes, _sci_yaxis, SPIN_COLORS)
+                                  COMP, TLAB, LS_LLG, _fmt_axes, _sci_yaxis, SPIN_COLORS,
+                                  titulos, N_MARK_T)
 from inbedding_leads_plot import bond_currents, _bloques, _PAULI                     # noqa: E402
 
 N_MARK = 70
@@ -71,6 +75,75 @@ def figura(xD, ID, ISD, xL, IL, ISL, a, b, outdir, formats):
     for ax in axes:
         _sci_yaxis(ax)
     _save(fig, outdir, f'current_bond_{a}-{b}_cmp', formats)
+
+
+# tamaños de la figura final, mas grandes que en las demas para que se lean al reducirla a una
+# columna de articulo
+FF = dict(label=26, tick=22, legend=16, alpha=24, site=22, offset=20, lw=2.4, ms=7, mew=1.5,
+          tick_len=7, tick_w=1.5, spine=1.5)
+
+
+def _td_circulos(ax, x, y, col, n_mark):
+    x = np.asarray(x); y = np.asarray(y); st = max(1, len(x) // n_mark)
+    ax.plot(x[::st], y[::st], ls='none', marker='o', mfc='none', mec=col, ms=FF['ms'], mew=FF['mew'], zorder=3)
+
+
+def _panel(ax, xD, yD, xL, yL, n_mark, ls):
+    for k, (_, col) in enumerate(COMP):
+        _td_circulos(ax, xD, yD[:, k], col, n_mark)
+        ax.plot(xL, yL[:, k], color=col, zorder=4, **ls)
+
+
+def figura_final(llgdir, p, td, T, t_ini, tD, shift, cur01, cur12, a, b, last, outdir, formats):
+    """2x2: (a) M_a^alpha(t), (b) M_b^alpha(t), (c) I^{S_alpha}_{0->a}(t), (d) I^{S_alpha}_{a->b}(t).
+    TDNEGF+LLG en circulos, eLLG en linea continua. cur01, cur12 = (xD, ISD, xL, ISL) (cur01 puede
+    no tener eLLG: xL = None). Letras grandes para que se lean al reducir la figura."""
+    L = pd.read_csv(os.path.join(llgdir, 'spins_t_llg.csv'))
+    D = pd.read_csv(os.path.join(td, 'spins_t.csv'))
+    ms, _ = titulos(p, td)                                      # ms[1], ms[2]: columnas de F1, F2 en TDNEGF
+    Dw = D[D['t'] >= t_ini]
+    Lw = L[(L['t'] >= t_ini + shift - 1e-6) & (L['t'] <= tD + shift + 1e-6)]
+    xDs, xLs = ((Dw['t'] - t_ini) / T).to_numpy(), ((Lw['t'] - shift - t_ini) / T).to_numpy()
+    ls = dict(ls='-', lw=FF['lw'])
+    n_mark = 45
+    fig, axes = plt.subplots(2, 2, figsize=(10, 8))
+    (pa, pb), (pc, pd_) = axes
+    for ax, mD, mL in ((pa, ms[1], 2), (pb, ms[2], 3)):
+        _panel(ax, xDs, Dw[[f'M{mD}_{c}' for c, _ in COMP]].to_numpy(),
+               xLs, Lw[[f'M{mL}_{c}' for c, _ in COMP]].to_numpy(), n_mark, ls)
+    for ax, (xD, ISD, xL, ISL) in ((pc, cur01), (pd_, cur12)):
+        for k, (_, col) in enumerate(COMP):
+            _td_circulos(ax, xD, ISD[:, k], col, n_mark)
+            if xL is not None:
+                ax.plot(xL, ISL[:, k], color=col, zorder=4, **ls)
+        A = np.abs(ISD).max() if xL is None else np.abs(np.concatenate([ISL, ISD])).max()
+        ax.set_ylim(-1.3 * A, 1.3 * A)
+    pa.set_ylabel(rf'$M_{{{a}}}^{{\alpha}}(t)$', fontsize=FF['label'])
+    pb.set_ylabel(rf'$M_{{{b}}}^{{\alpha}}(t)$', fontsize=FF['label'])
+    pc.set_ylabel(rf'$I_{{0\to{a}}}^{{S_{{\alpha}}}}(t)$', fontsize=FF['label'])
+    pd_.set_ylabel(rf'$I_{{{a}\to{b}}}^{{S_{{\alpha}}}}(t)$', fontsize=FF['label'])
+    for ax, lab in zip((pa, pb, pc, pd_), ('(a)', '(b)', '(c)', '(d)')):
+        ax.text(1.0, 1.015, lab, transform=ax.transAxes, ha='right', va='bottom', fontsize=FF['site'])
+        ax.axhline(0.0, color='0.5', ls=':', lw=1.5, zorder=1)
+        ax.set_xlim(0.0, last); ax.set_xticks(np.arange(0, int(last) + 1))
+        _fmt_axes(ax)
+        ax.tick_params(axis='both', labelsize=FF['tick'], size=FF['tick_len'], width=FF['tick_w'], pad=6)
+        for sp in ax.spines.values():
+            sp.set_linewidth(FF['spine'])
+        _sci_yaxis(ax, fontsize=FF['offset'])
+    for ax in (pc, pd_):
+        ax.set_xlabel(TLAB, fontsize=FF['label'])
+    lab = [r'$\alpha=$', r'x,', r'y,', r'z']
+    colr = ['black', SPIN_COLORS['sx'], SPIN_COLORS['sy'], SPIN_COLORS['sz']]
+    pa.add_artist(pa.legend([Line2D([], [], ls='none') for _ in lab], lab, loc='center',
+                            bbox_to_anchor=(0.5, 0.42), ncol=len(lab), frameon=False, fontsize=FF['alpha'],
+                            handlelength=0.0, handletextpad=0.0, columnspacing=0.45, labelcolor=colr))
+    pa.legend(handles=[Line2D([], [], ls='none', marker='o', mfc='none', mec='k', ms=FF['ms'], mew=FF['mew'],
+                              label='TDNEGF+LLG'),
+                       Line2D([], [], color='k', **ls, label='eLLG')],
+              loc='center', bbox_to_anchor=(0.5, 0.22), ncol=2, fontsize=FF['legend'], frameon=False,
+              handlelength=1.2, columnspacing=0.8, handletextpad=0.3)
+    _save(fig, outdir, f'M{a}_current_bond_{a}-{b}_cmp', formats)
 
 
 def main():
@@ -138,6 +211,22 @@ def main():
               f'max|TDNEGF| = {np.abs(d.loc[d["t"] >= t_ini, ["sx", "sy", "sz"]].to_numpy()).max():.2e}')
 
     figura(xD, ID, ISD, xL, IL, ISL, a, b, os.path.join(llgdir, 'figures'), formats)
+
+    # ---- enlace driver -> F1 (0 -> a): TDNEGF siempre; eLLG si bond_rho_llg.csv lo tiene (a = 1)
+    tb0, _, ISD0, _ = bond_currents(dfD, dfh, 'C', sD, si)
+    w0 = tb0 >= t_ini
+    xD0, ISD0 = (tb0[w0] - t_ini) / T, ISD0[w0]
+    xL0 = ISL0 = None
+    if ((dfL['n'] == sD) & (dfL['m'] == si)).any():
+        tL0, _, ISL0, _ = bond_currents(dfL, dfh, 'C', sD, si)
+        xL0 = (tL0 - shift - t_ini) / T
+        for c, nm in enumerate('xyz'):
+            print(f'  I^S{nm}_(0->{a}): max|LLG - TDNEGF| = {np.abs(ISL0[:, c] - np.interp(xL0, xD0, ISD0[:, c])).max():.2e}   '
+                  f'max|TDNEGF| = {np.abs(ISD0[:, c]).max():.2e}   max|LLG| = {np.abs(ISL0[:, c]).max():.2e}')
+    else:
+        print(f'  bond_rho_llg.csv no tiene el enlace {sD} -> {si}: el panel (c) va solo con TDNEGF')
+    figura_final(llgdir, p, td, T, t_ini, tD, shift, (xD0, ISD0, xL0, ISL0), (xD, ISD, xL, ISL), a, b,
+                 args.last, os.path.join(llgdir, 'figures'), formats)
 
 
 if __name__ == '__main__':
