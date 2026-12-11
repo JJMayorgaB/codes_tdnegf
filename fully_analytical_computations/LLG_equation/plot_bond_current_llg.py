@@ -32,6 +32,7 @@ import matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 from matplotlib.lines import Line2D
+from matplotlib.ticker import FuncFormatter
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -131,6 +132,13 @@ def figura_final(llgdir, p, td, T, t_ini, tD, shift, cur01, cur12, a, b, last, o
         for sp in ax.spines.values():
             sp.set_linewidth(FF['spine'])
         _sci_yaxis(ax, fontsize=FF['tick'])
+    # M_a, M_b: solo los ticks enteros (0 y -1, 0 y 1), sin decimales
+    for ax, tk in ((pa, [-1, 0]), (pb, [0, 1])):
+        ax.set_yticks(tk)
+        ax.yaxis.set_major_formatter(FuncFormatter(lambda v, _: rf'${v:g}$'))
+    # exponente x10^-3 de las corrientes un poco mas arriba del marco (defecto: 5 pt)
+    for ax in (pc, pd_):
+        ax.yaxis.OFFSETTEXTPAD = 12
     lab = [r'$\alpha=$', r'x,', r'y,', r'z']
     colr = ['black', SPIN_COLORS['sx'], SPIN_COLORS['sy'], SPIN_COLORS['sz']]
     pa.add_artist(pa.legend([Line2D([], [], ls='none') for _ in lab], lab, loc='center',
@@ -142,7 +150,7 @@ def figura_final(llgdir, p, td, T, t_ini, tD, shift, cur01, cur12, a, b, last, o
               loc='center', bbox_to_anchor=(0.5, 0.22), ncol=2, fontsize=FF['legend'], frameon=False,
               handlelength=1.2, columnspacing=0.8, handletextpad=0.3)
     # una sola etiqueta de tiempo, centrada bajo los dos paneles de abajo
-    fig.tight_layout(rect=(0, 0.03, 1, 1))
+    fig.tight_layout(rect=(0, 0.03, 1, 1), h_pad=0.4, w_pad=0.6)          # paneles mas juntos
     fig.text(0.5 * (pc.get_position().x0 + pd_.get_position().x1), 0.0, TLAB, ha='center', va='bottom',
              fontsize=FF['tick'])
     os.makedirs(outdir, exist_ok=True)
