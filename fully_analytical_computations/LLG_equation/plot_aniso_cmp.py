@@ -42,8 +42,7 @@ from plot_llg_two_moments import COMP, TLAB, WLAB, SPIN_COLORS, _fmt_axes, _sci_
 from plot_bond_current_llg import FF                                             # noqa: E402
 
 TD_ANISO_ROOT = os.path.join(HERE, '..', '..', 'two_oscillators_setup', 'y_precession', 'anisotropy_output', 'DFF')
-N_MARK_T = 45          # circulos por curva en los paneles de tiempo
-N_MARK_W = 150         # circulos por curva en la FFT power (ademas de los picos)
+N_MARK_T = 30          # circulos por curva en los paneles de tiempo
 
 
 def klabel(K):
@@ -120,6 +119,9 @@ def main():
                     help='relleno con ceros de la PSD (1: sin relleno; la ventana es un numero entero de periodos y los\n'
                          'armonicos caen en los bins, sin lobulos laterales que ensucien la escala log)')
     ap.add_argument('--keep-dc', action='store_true', help='no restar la media antes de la PSD')
+    ap.add_argument('--twin', action='store_true',
+                    help='dibujar el gemelo de la eLLG, R_y(pi) M(t - T/2) (x -> -x, z -> -z, medio periodo despues): '
+                         'el atractor equivalente por la simetria giro de 180 grados en y + T/2')
     ap.add_argument('--no-td', action='store_true',
                     help='solo la eLLG (prueba de la figura sin la corrida de TDNEGF con anisotropia)')
     ap.add_argument('--formats', default='jpg,svg,pdf')
@@ -136,6 +138,16 @@ def main():
     Om = p['Omega']; T = 2 * np.pi / Om
     L = pd.read_csv(os.path.join(llgdir, 'spins_t_llg.csv')).sort_values('t')
     tL = L['t'].max()
+    if args.twin:
+        # gemelo por simetria: girar 180 grados alrededor de y (x -> -x, z -> -z) y adelantar T/2,
+        # M_twin(t) = R_y(pi) M(t - T/2); se recorta al mismo t final para conservar la ventana
+        L = L.copy()
+        for m in (1, 2, 3):
+            for c in 'xz':
+                L[f'M{m}_{c}'] = -L[f'M{m}_{c}']
+        L['t'] = L['t'] + 0.5 * T
+        L = L[L['t'] <= tL + 1e-6]
+        print('  --twin: eLLG dibujada como R_y(pi) M(t - T/2)')
     if con_td:
         Ktd, estado = leer_td_K(td)
         if Ktd is None or not math.isclose(Ktd, args.K, rel_tol=1e-9):
@@ -216,7 +228,9 @@ def main():
         for c, (_, col) in enumerate(COMP):
             if Pd is not None:
                 wd, P1 = Pd[c]
-                _circulos(ax, wd, P1, col, N_MARK_W, extra=_picos(wd, P1, args.ymin))
+                # un circulo por pico (el espectro es de lineas: los bins vecinos solo repiten el pico)
+                ip = _picos(wd, P1, args.ymin)
+                ax.plot(wd[ip], P1[ip], ls='none', marker='o', mfc='none', mec=col, ms=FF['ms'], mew=FF['mew'], zorder=3)
             wl, P2 = Pl[c]
             ax.plot(wl, P2, color=col, zorder=4, **ls)
         for n in range(1, int(args.wmax) + 1):
@@ -246,6 +260,8 @@ def main():
     yc, ocup = _banda_libre([m.ravel() for m in (MD[0], ML[0]) if m is not None], lo, hi)
     if ocup > 0.02:
         top = hi + 0.6 * (hi - lo)
+        # ticks solo en el rango de los datos (la franja de arriba es solo para las leyendas)
+        pa.set_yticks([v for v in pa.get_yticks() if lo <= v <= hi])
         pa.set_ylim(lo, top)
         yc = (0.5 * (hi + top) - lo) / (top - lo)
     for ax in (pa, pc):
@@ -280,7 +296,7 @@ def main():
     outdir = os.path.join(llgdir, 'figures')
     os.makedirs(outdir, exist_ok=True)
     for ext in formats:
-        path = os.path.join(outdir, f'M_psd_{a}-{b}_cmp_K_{lab}.{ext}')
+        path = os.path.join(outdir, f'M_psd_{a}-{b}_cmp_K_{lab}' + ('_twin' if args.twin else '') + f'.{ext}')
         fig.savefig(path, bbox_inches='tight', dpi=300)
         print(f'  -> {path}')
     plt.close(fig)
