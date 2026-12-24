@@ -80,5 +80,5 @@ for o in "$OLD_TD" "$OLD_AN"; do
   if [ -d "$o" ]; then echo "NOT MOVED, check by hand:"; find "$o" -type f | head -n 20; fi
 done
 old=$(find "$TD"/*_precession/output -maxdepth 1 -name 'setup[12]_*')
-[ -z "$old" ] || { echo "TDNEGF+LLG runs still in the setup1/setup2 layout (run $TD/migrate_layout.sh):"; echo "$old"; }
+[ -z "$old" ] || { echo "TDNEGF+LLG runs still in the setup1/setup2 layout:"; echo "$old"; }
 echo "done: $n items moved"

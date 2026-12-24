@@ -15,7 +15,7 @@
 #   animations/y_precession/DFF_FDF/<estilo>/<tag>.mp4   las 6 (DFF arriba, FDF abajo)
 # cada uno en dos estilos: chain (cadena) y bloch (esfera de Bloch); <tag> = <param_tag> sin _buf4_adyn0p0
 #
-# Uso (en tmux, desde TDNEGF_LLG_implementation; antes, una vez: bash migrate_layout.sh):
+# Uso (en tmux, desde TDNEGF_LLG_implementation):
 #   bash run_all.sh                      # 16 corridas a la vez, 8 hilos de BLAS cada una
 #   MAXJOBS=12 BLAS=8 bash run_all.sh
 #   bash run_all.sh 6 7                  # solo esos conjuntos
