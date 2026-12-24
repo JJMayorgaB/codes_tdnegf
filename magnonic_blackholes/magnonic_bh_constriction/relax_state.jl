@@ -4,7 +4,7 @@
 
 
 using Pkg
-Pkg.activate(joinpath(@__DIR__, ".."))
+Pkg.activate(joinpath(@__DIR__, "..", ".."))
 include(joinpath(@__DIR__, "constriction_common.jl"))
 
 const t_relax = 100.0

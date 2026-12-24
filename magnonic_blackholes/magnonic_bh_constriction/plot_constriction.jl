@@ -13,7 +13,7 @@
 #   8  fig_texture_<run>       quiver (s_x,s_y) sobre s_z
 
 using Pkg
-Pkg.activate(joinpath(@__DIR__, ".."))
+Pkg.activate(joinpath(@__DIR__, "..", ".."))
 
 using DelimitedFiles, JLD2, Printf, Statistics
 using Plots, LaTeXStrings

@@ -2,7 +2,7 @@
 # Test de temperatura, solo Sunny. No usa TDNEGF.
 
 using Pkg
-Pkg.activate(joinpath(@__DIR__, ".."))
+Pkg.activate(joinpath(@__DIR__, "..", ".."))
 
 using Sunny
 using Printf, Statistics, DelimitedFiles
@@ -24,8 +24,11 @@ const N_seeds = 4
 
 const KT_LIST = [0.0, 0.0005, 0.001, 0.002, 0.005, 0.01, 0.02, 0.05]
 
-# Sin constricción: rectángulo completo, los 120 sitios activos.
-const REMOVED_0BASED = Tuple{Int,Int}[]
+# Dos bloques rectangulares 5×3 (5 en x, 3 en y) desde y=7 e y=0, centrados en x=7.
+const REMOVED_0BASED = vcat(
+    [(x, y) for x in 5:9 for y in 5:7],   # bloque 5×3 superior
+    [(x, y) for x in 5:9 for y in 0:2],   # bloque 5×3 inferior
+)
 
 function build_mask()
     keep = trues(Nx, Ny)

@@ -2,7 +2,7 @@
 # Test de temperatura, solo Sunny. No usa TDNEGF.
 
 using Pkg
-Pkg.activate(joinpath(@__DIR__, ".."))
+Pkg.activate(joinpath(@__DIR__, "..", ".."))
 
 using Sunny
 using Printf, Statistics, DelimitedFiles
@@ -24,10 +24,9 @@ const N_seeds = 4
 
 const KT_LIST = [0.0, 0.0005, 0.001, 0.002, 0.005, 0.01, 0.02, 0.05]
 
-# Dos bloques rectangulares 5×3 (5 en x, 3 en y) desde y=7 e y=0, centrados en x=7.
 const REMOVED_0BASED = vcat(
-    [(x, y) for x in 5:9 for y in 5:7],   # bloque 5×3 superior
-    [(x, y) for x in 5:9 for y in 0:2],   # bloque 5×3 inferior
+    [(x, 7) for x in 5:9], [(x, 6) for x in 6:8], [(7, 5)],
+    [(x, 0) for x in 5:9], [(x, 1) for x in 6:8], [(7, 2)],
 )
 
 function build_mask()
@@ -87,6 +86,7 @@ end
 # Exchange nulo: el test aísla el efecto de la temperatura sobre el orden.
 const J_EX = 0.0
 
+
 function transverse_per_site(sys)
     s = 0.0
     for x in 1:Nx, y in 1:Ny
@@ -115,8 +115,6 @@ function run_kT(kT, J)
     Mz ./= N_seeds
     Sp ./= N_seeds
 
-    # Valores al final de la relajación: es el estado con el que arranca la
-    # etapa de driving, no un promedio de cola.
     return ts, Mz, Sp, Mz[end], Sp[end]
 end
 

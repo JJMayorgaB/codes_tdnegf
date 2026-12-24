@@ -9,7 +9,7 @@
 #   julia --project=. magnonic_bh_constriction/plot_fourier_spins.jl
 
 using Pkg
-Pkg.activate(joinpath(@__DIR__, ".."))
+Pkg.activate(joinpath(@__DIR__, "..", ".."))
 
 using JLD2, Printf, FFTW
 using Plots, LaTeXStrings

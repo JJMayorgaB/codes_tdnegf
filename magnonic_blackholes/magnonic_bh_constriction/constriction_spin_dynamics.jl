@@ -11,7 +11,7 @@
 # sitios se aíslan anulando sus bonds de exchange.
 
 using Pkg
-Pkg.activate(joinpath(@__DIR__, ".."))
+Pkg.activate(joinpath(@__DIR__, "..", ".."))
 
 using TDNEGF
 using DifferentialEquations
