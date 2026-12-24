@@ -1,6 +1,7 @@
 Manifest.toml
 output/
 anisotropy_output/
+kernels/
 animations/
 .vscode/
 .ipynb_checkpoints/
