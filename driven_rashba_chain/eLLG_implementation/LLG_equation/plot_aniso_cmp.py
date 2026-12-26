@@ -16,10 +16,15 @@ izquierda en el tiempo y derecha en frecuencia:
         dos simulaciones (misma definicion que psd_setup.py, ventana de Hann), escala log desde --ymin,
         ticks en 10^{-2n}
 TDNEGF+LLG en circulos abiertos, eLLG en linea continua. K solo va en el nombre del archivo:
-    ../y_precession/<Kaxis>_anisotropy_output/DFF/F<a>-<b>/<tag>/K_<K>/figures/M_psd_<a>-<b>_cmp_K_<K>.{jpg,svg,pdf}
+    ../y_precession/<Kaxis>_anisotropy_output/DFF/F<a>-<b>/<tag>/K_<K>/figures/M_psd_<a>-<b>_cmp_K_<K>.jpg
+
+Without --K: the runs without anisotropy, y_precession/output/ in both implementations (run_steady.jl or
+run_config.jl, and llg_two_moments.jl), figure ../y_precession/output/<layout>/<sep>/<tag>/figures/M_psd_<a>-<b>_cmp.jpg.
+FDF (--sites=-1,1): folder FDF/Fm1-1 and file M_psd_m1-1_cmp...  Only jpg by default (--formats jpg,svg,pdf).
 
 Uso (desde LLG_equation):
     python plot_aniso_cmp.py --tag gso0p1_jsd0p2_th10deg_Om0p005 --sites 1,2 --K 5e-3 [--Kaxis y]
+    python plot_aniso_cmp.py --tag gso0p1_jsd0p2_th10deg_Om0p005 --sites=-1,1        # K = 0, FDF
 """
 
 import argparse
@@ -38,7 +43,7 @@ from matplotlib.ticker import FixedLocator, MaxNLocator, NullLocator
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-from plot_llg_two_moments import COMP, TLAB, WLAB, SPIN_COLORS, _fmt_axes, _sci_yaxis, psd   # noqa: E402
+from plot_llg_two_moments import COMP, TLAB, WLAB, SPIN_COLORS, _fmt_axes, _sci_yaxis, psd, carpeta   # noqa: E402
 from plot_bond_current_llg import FF                                             # noqa: E402
 
 TD_ROOT = os.path.join(HERE, '..', '..', 'TDNEGF_LLG_implementation', 'y_precession')
@@ -59,12 +64,14 @@ def leer_llg(llgdir, tag, a, b, lab, kaxis, con_td=True):
     txt = open(os.path.join(llgdir, 'params_llg.txt'), encoding='utf-8').read()
     num = lambda k: float(re.search(r'(?<![\w])' + k + r'\s*=\s*([-+0-9.eE]+)', txt).group(1))
     td = re.search(r'tdnegf = (.*)', txt).group(1).strip()
-    if con_td and 'anisotropy_output' not in td:
+    if con_td and lab is not None and 'anisotropy_output' not in td:
         raise SystemExit(f'{llgdir}: la eLLG partio de {td}, que no es la corrida de TDNEGF con anisotropia; '
                          'relanzala con run_llg_aniso.sh (TD_ANISO=1)')
     if not os.path.isdir(td):
         # ruta del cluster: la misma carpeta en esta maquina
-        td = os.path.join(TD_ROOT, f'{kaxis}_anisotropy_output', 'DFF', f'F{a}-{b}', tag + '_buf4_adyn0p0', f'K_{lab}')
+        rel = os.path.join(carpeta(a, b), tag + '_buf4_adyn0p0')
+        td = (os.path.join(TD_ROOT, 'output', rel) if lab is None else
+              os.path.join(TD_ROOT, f'{kaxis}_anisotropy_output', rel, f'K_{lab}'))
     return dict(Omega=num('Omega'), K=num('K'), tdnegf=os.path.normpath(td))
 
 
@@ -109,7 +116,7 @@ def main():
     ap = argparse.ArgumentParser(description='TDNEGF+LLG con anisotropia frente a la eLLG: M_i(t) y su PSD.')
     ap.add_argument('--tag', default='gso0p1_jsd0p2_th10deg_Om0p005')
     ap.add_argument('--sites', default='1,2')
-    ap.add_argument('--K', required=True, type=float)
+    ap.add_argument('--K', type=float, default=None, help='anisotropy K; without it, the runs of y_precession/output (K = 0)')
     ap.add_argument('--Kaxis', choices=['z', 'y'], default='z', help='anisotropy axis')
     ap.add_argument('--last', type=float, default=5.0, help='periodos de los paneles de tiempo')
     ap.add_argument('--psd-periods', type=float, default=30.0, help='periodos finales para la PSD')
@@ -124,12 +131,17 @@ def main():
                          'el atractor equivalente por la simetria giro de 180 grados en y + T/2')
     ap.add_argument('--no-td', action='store_true',
                     help='solo la eLLG (prueba de la figura sin la corrida de TDNEGF con anisotropia)')
-    ap.add_argument('--formats', default='jpg,svg,pdf')
+    ap.add_argument('--formats', default='jpg')
     args = ap.parse_args()
     formats = [f.strip() for f in args.formats.split(',') if f.strip()]
     a, b = (int(s) for s in args.sites.split(','))
-    lab = klabel(args.K)
-    llgdir = os.path.join(HERE, '..', 'y_precession', f'{args.Kaxis}_anisotropy_output', 'DFF', f'F{a}-{b}', args.tag, f'K_{lab}')
+    if args.K is None:                     # runs without anisotropy
+        args.K, lab = 0.0, None
+        llgdir = os.path.join(HERE, '..', 'y_precession', 'output', carpeta(a, b), args.tag)
+    else:
+        lab = klabel(args.K)
+        llgdir = os.path.join(HERE, '..', 'y_precession', f'{args.Kaxis}_anisotropy_output', carpeta(a, b), args.tag, f'K_{lab}')
+    mL = (1, 3) if a < 0 else (2, 3)       # columns of F1, F2 in spins_t_llg.csv (F, D, F in FDF)
     con_td = not args.no_td
     p = leer_llg(llgdir, args.tag, a, b, lab, args.Kaxis, con_td)
     td = p['tdnegf']
@@ -150,6 +162,8 @@ def main():
         print('  --twin: eLLG dibujada como R_y(pi) M(t - T/2)')
     if con_td:
         Ktd, estado = leer_td_K(td)
+        if lab is None and Ktd is None:
+            Ktd = 0.0                      # runs without anisotropy do not write K in params.txt
         if Ktd is None or not math.isclose(Ktd, args.K, rel_tol=1e-9):
             raise SystemExit(f'{td}: K de TDNEGF = {Ktd}, se pidio {args.K}')
         geo = pd.read_csv(os.path.join(td, 'geometry.csv'))
@@ -173,7 +187,7 @@ def main():
 
     Lw = L[(L['t'] >= t_ini + shift - 1e-6) & (L['t'] <= tD + shift + 1e-6)]
     xL = ((Lw['t'] - shift - t_ini) / T).to_numpy()
-    ML = [Lw[[f'M{m}_{c}' for c, _ in COMP]].to_numpy() for m in (2, 3)]
+    ML = [Lw[[f'M{m}_{c}' for c, _ in COMP]].to_numpy() for m in mL]
     MD = [None, None]
     if con_td:
         Dw = D[D['t'] >= t_ini - 1e-6]
@@ -194,7 +208,7 @@ def main():
         PD = [[psd(Dp['t'].to_numpy(), sig(Dp[f'M{m}_{c}'].to_numpy()), Om, 'hann', args.pad, args.wmax)
                for c, _ in COMP] for m in mF]
     PL = [[psd(Lp['t'].to_numpy(), sig(Lp[f'M{m}_{c}'].to_numpy()), Om, 'hann', args.pad, args.wmax)
-           for c, _ in COMP] for m in (2, 3)]
+           for c, _ in COMP] for m in mL]
     for k, s in enumerate((a, b)):
         for c, (nm, _) in enumerate(COMP):
             wl, Pl = PL[k][c]
@@ -296,7 +310,7 @@ def main():
     outdir = os.path.join(llgdir, 'figures')
     os.makedirs(outdir, exist_ok=True)
     for ext in formats:
-        path = os.path.join(outdir, f'M_psd_{a}-{b}_cmp_K_{lab}' + ('_twin' if args.twin else '') + f'.{ext}')
+        path = os.path.join(outdir, f'M_psd_{os.path.basename(carpeta(a, b))[1:]}_cmp' + (f'_K_{lab}' if lab is not None else '') + ('_twin' if args.twin else '') + f'.{ext}')
         fig.savefig(path, bbox_inches='tight', dpi=300)
         print(f'  -> {path}')
     plt.close(fig)

@@ -4,7 +4,8 @@ plot_llg_two_moments.py -- figuras de la LLG efectiva de dos momentos (llg_two_m
 comparada con TDNEGF. Se compara el ESTADO FINAL de cada simulacion (cada una al final de su
 propia evolucion), no ventanas de tiempo iguales.
 
-Figuras en ../y_precession/output/DFF/F<a>-<b>/<tag>/figures/ (o en --llgdir/figures):
+Figuras en ../y_precession/output/DFF/F<a>-<b>/<tag>/figures/ (o en --llgdir/figures), only jpg by default.
+FDF (--sites=-1,1): folder FDF/Fm1-1, and the panels go from left to right, F, D, F:
     spins_t_cmp         1x3 (D, F1, F2): M^alpha_m(t) en el laboratorio, ultimos --last periodos
                         de cada simulacion. TDNEGF en circulos abiertos (--td-style dashed: linea
                         discontinua) y LLG-Floquet en linea continua (mismo color por componente). La ventana de la LLG se corre un
@@ -15,12 +16,13 @@ Figuras en ../y_precession/output/DFF/F<a>-<b>/<tag>/figures/ (o en --llgdir/fig
                         psd_setup.py: P(w) = |Σ w_n x_n e^{iwt_n}|^2/(Σ w_n)^2 con ventana de Hann,
                         A cos(w0 t) -> pico (A/2)^2; en la escala lineal la componente y va en un
                         eje derecho propio (verde).
-    spins_rot_llg       1x3 (D, F1, F2): Mbar^alpha_m(t) en el marco rotante, toda la evolucion
-                        de la LLG (convergencia al atractor). No se compara con TDNEGF.
+    spins_rot_llg       1x3 (D, F1, F2): Mbar^alpha_m(t) en el marco rotante, toda la evolucion guardada
+                        en spins_rot_llg.csv (with --save-last N, the last N periods). No se compara con TDNEGF.
 
 Uso (desde LLG_equation):
     python plot_llg_two_moments.py --tag gso0p1_jsd0p2_th10deg_Om0p005 --sites 3,6
     python plot_llg_two_moments.py --tag <tag> --sites 3,6 --last 3 --psd-periods 20 --tdnegf none
+    python plot_llg_two_moments.py --tag <tag> --sites=-1,1          # FDF
     python plot_llg_two_moments.py --llgdir ../y_precession/output/DFF/F3-6/<tag>_icpy
 """
 
@@ -47,7 +49,7 @@ from psd_setup import psd, _ylim, _unificar_y                         # noqa: E4
 COMP = (('x', SPIN_COLORS['sx']), ('y', SPIN_COLORS['sy']), ('z', SPIN_COLORS['sz']))
 TLAB = r'$\text{Time}\, (2\pi/\Omega)$'
 WLAB = r'$\omega/\Omega$'
-TDROOT = os.path.join(HERE, '..', '..', 'TDNEGF_LLG_implementation', 'y_precession', 'output', 'DFF')
+TDROOT = os.path.join(HERE, '..', '..', 'TDNEGF_LLG_implementation', 'y_precession', 'output')
 LS_TD = dict(ls='--', lw=1.3)          # TDNEGF con --td-style dashed
 TD_STYLE = 'circles'                   # TDNEGF: circulos abiertos (defecto) o linea discontinua
 N_MARK_T = 70                          # circulos por curva en spins_t_cmp
@@ -66,31 +68,39 @@ def _save(fig, outdir, name, formats):
     plt.close(fig)
 
 
+def carpeta(a, b):
+    """<layout>/<separation> as in common.jl: (1, 2) -> DFF/F1-2, (-1, 1) -> FDF/Fm1-1."""
+    return os.path.join('FDF' if a < 0 else 'DFF', 'F' + '-'.join(str(x).replace('-', 'm') for x in (a, b)))
+
+
 def leer_params(llgdir):
     txt = open(os.path.join(llgdir, 'params_llg.txt'), encoding='utf-8').read()
     num = lambda k: float(re.search(k + r'\s*=\s*([-+0-9.eE]+)', txt).group(1))
     td = re.search(r'tdnegf = (.*)', txt).group(1).strip()
-    sit = re.search(r'F1 = (\d+), F2 = (\d+)', txt)
+    sit = re.search(r'F1 = (-?\d+), F2 = (-?\d+)', txt)
     tag = re.search(r'tag = (\S+)', txt).group(1)
     a, b = int(sit.group(1)), int(sit.group(2))
     if td != 'none' and not os.path.isdir(td):
         # la ruta guardada es la de la maquina donde se corrio (p. ej. el cluster): misma regla local
         rest = re.sub(r'^setup\d+_', '', tag)             # params_llg.txt viejos: tag = setup2_<tag>
-        td = os.path.join(TDROOT, f'F{a}-{b}', rest + '_buf4_adyn0p0')
+        td = os.path.join(TDROOT, carpeta(a, b), rest + '_buf4_adyn0p0')
     return dict(Omega=num('Omega'), t_on=num('t_on'), tdnegf=td, a=a, b=b)
 
 
 def titulos(p, td):
     """Columna m de TDNEGF de cada panel (D, F1, F2) y etiqueta del sitio relativa al driver:
-    i = 0 (D), i = a y i = b (F) para la configuracion Fa-b."""
+    i = 0 (D), i = a y i = b (F) para la configuracion Fa-b. The order is that of the columns of
+    spins_t_llg.csv: D, F1, F2 in DFF and F1, D, F2 in FDF."""
+    fdf = p['a'] < 0
     ms = [1, 2, 3]
     if td != 'none' and os.path.isfile(os.path.join(td, 'geometry.csv')):
         geo = pd.read_csv(os.path.join(td, 'geometry.csv'))
         sD = int(geo.loc[geo.role == 'D', 'site'].iloc[0])
         mD = int(geo.loc[geo.role == 'D', 'm'].iloc[0])
         mF = [int(geo.loc[geo.site == sD + d, 'm'].iloc[0]) for d in (p['a'], p['b'])]
-        ms = [mD] + mF
-    return ms, [r'$\text{i}=0$', rf'$\text{{i}}={p["a"]}$', rf'$\text{{i}}={p["b"]}$']
+        ms = [mF[0], mD, mF[1]] if fdf else [mD] + mF
+    sitios = [p['a'], 0, p['b']] if fdf else [0, p['a'], p['b']]
+    return ms, [rf'$\text{{i}}={s}$' for s in sitios]
 
 
 def _etiqueta(ax, texto):
@@ -111,12 +121,12 @@ def td_plot(ax, x, y, col, n_mark):
 
 def td_handle():
     if TD_STYLE == 'circles':
-        return Line2D([], [], ls='none', marker='o', mfc='none', mec='k', ms=6, label='TDNEGF')
-    return Line2D([], [], color='k', **LS_TD, label='TDNEGF')
+        return Line2D([], [], ls='none', marker='o', mfc='none', mec='k', ms=6, label='TDNEGF+LLG')
+    return Line2D([], [], color='k', **LS_TD, label='TDNEGF+LLG')
 
 
 def _leyenda_metodos(ax, con_td):
-    h = [Line2D([], [], color='k', **LS_LLG, label='LLG-Floquet')]
+    h = [Line2D([], [], color='k', **LS_LLG, label='eLLG')]
     if con_td:
         h.insert(0, td_handle())
     ax.add_artist(ax.get_legend())
@@ -153,9 +163,10 @@ def fig_cmp(llgdir, p, td, D, last, formats):
         _etiqueta(ax, tit[k])
         ax.set_xlabel(TLAB); ax.set_xlim(0.0, xL.max())
         _fmt_axes(ax); _sci_yaxis(ax)
-    axes[0].set_ylabel(r'$M^{\alpha}_{\text{i}}(t)$')
-    _alpha_legend(axes[0])
-    _leyenda_metodos(axes[0], D is not None)
+    axes[0].set_ylabel(r'$M^{\alpha}_{\text{i}}$')
+    axD = axes[1 if p['a'] < 0 else 0]                   # legends in the panel of the driver
+    _alpha_legend(axD)
+    _leyenda_metodos(axD, D is not None)
     if nota:
         print('  ' + nota)
     _save(fig, os.path.join(llgdir, 'figures'), 'spins_t_cmp', formats)
@@ -173,7 +184,7 @@ def fig_rot(llgdir, p, td, formats):
         _etiqueta(ax, tit[k])
         ax.set_xlabel(TLAB); ax.set_xlim(0.0, (R['t'].max() - R['t'].min()) / T)
         _fmt_axes(ax); _sci_yaxis(ax)
-    axes[0].set_ylabel(r'$\bar{M}^{\alpha}_{\text{i}}(t)$')
+    axes[0].set_ylabel(r'$\bar{M}^{\alpha}_{\text{i}}$')
     _alpha_legend(axes[0])
     _save(fig, os.path.join(llgdir, 'figures'), 'spins_rot_llg', formats)
 
@@ -245,7 +256,7 @@ def fig_psd(llgdir, p, td, D, nper, wmax, pad, formats):
         if ders[-1] is not None:
             ders[-1].set_ylabel(r'PSD $M^{y}_{\text{i}}$', color=SPIN_COLORS['sy'])
         _alpha_legend(axes[0])
-        h = [Line2D([], [], color='k', **LS_LLG, label='LLG-Floquet')]
+        h = [Line2D([], [], color='k', **LS_LLG, label='eLLG')]
         if PD is not None:
             h.insert(0, td_handle())
         axes[1].legend(handles=h, loc='upper right', fontsize=13, frameon=False)
@@ -257,13 +268,13 @@ def main():
     ap = argparse.ArgumentParser(description='Figuras de llg_two_moments.jl (estado final frente a TDNEGF, PSD, marco rotante).')
     ap.add_argument('--tag', default='')
     ap.add_argument('--sites', default='', help='a,b (sitios del analitico de F1 y F2)')
-    ap.add_argument('--llgdir', default='', help='carpeta de la corrida (defecto ../y_precession/output/DFF/F<a>-<b>/<tag>)')
+    ap.add_argument('--llgdir', default='', help='carpeta de la corrida (defecto ../y_precession/output/<DFF|FDF>/<sep>/<tag>)')
     ap.add_argument('--tdnegf', default='', help='carpeta de TDNEGF o none (defecto: la de params_llg.txt)')
     ap.add_argument('--last', type=float, default=5.0, help='periodos finales en spins_t_cmp')
-    ap.add_argument('--psd-periods', type=float, default=10.0, help='periodos finales para la PSD')
+    ap.add_argument('--psd-periods', type=float, default=30.0, help='periodos finales para la PSD')
     ap.add_argument('--wmax', type=float, default=5.0, help='omega/Omega maximo de la PSD')
     ap.add_argument('--pad', type=int, default=8, help='relleno con ceros de la PSD (solo dibujo)')
-    ap.add_argument('--formats', default='jpg,svg,pdf')
+    ap.add_argument('--formats', default='jpg')
     ap.add_argument('--td-style', choices=['circles', 'dashed'], default='circles',
                     help='TDNEGF en circulos abiertos (defecto) o en linea discontinua')
     args = ap.parse_args()
@@ -274,8 +285,8 @@ def main():
     else:
         if not (args.tag and args.sites):
             ap.error('usa --tag y --sites, o --llgdir')
-        a, b = args.sites.split(',')
-        llgdir = os.path.join(HERE, '..', 'y_precession', 'output', 'DFF', f'F{a}-{b}', args.tag)
+        a, b = (int(s) for s in args.sites.split(','))
+        llgdir = os.path.join(HERE, '..', 'y_precession', 'output', carpeta(a, b), args.tag)
     p = leer_params(llgdir)
     td = args.tdnegf or p['tdnegf']
     if td != 'none' and not os.path.isdir(td):
