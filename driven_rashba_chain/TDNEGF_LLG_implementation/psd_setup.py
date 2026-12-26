@@ -3,24 +3,20 @@
 psd_setup.py -- espectros de potencia (PSD = |FT|^2) de una corrida de los setups
 de dos osciladores (TDNEGF con LMMs), en una ventana de tiempo ya estacionaria.
 
-Figuras (jpg, svg, pdf) en <corrida>/figures/ (carpeta que ya existe), cada una
-en dos versiones, eje y logaritmico (_log) y lineal (_lin):
-    psd_spin_density_<a>-<b>T_<esc>   1x3: PSD de <sigma^alpha>_i en los sitios de los 3 LMMs
-                                      (de izquierda a derecha: D F F en DFF, F D F en FDF)
-    psd_lmm_<a>-<b>T_<esc>            1x3: PSD de M^alpha de los tres LMMs (mismo orden)
-    psd_lead_currents_<a>-<b>T_<esc>  1x2: PSD de las corrientes de espin en el lead L y en el R
-    psd_bond_<i>-<j>_<a>-<b>T_<esc>   1x1: PSD de las corrientes de espin del enlace i -> j (F -> F),
-                                      solo si los F son primeros vecinos (DFF/F1-2)
-Cada panel mide (5, 4). Lineas punteadas verticales en omega = Omega y 2 Omega.
-En la escala lineal de las dos figuras 1x3, la componente y (con su pico DC
-grande) va en un eje derecho propio, en verde, para no aplastar a x y z.
+Figures (only jpg, log scale) in <corrida>/figures/. Sites relative to the driver: i = 0 is D.
+    psd_spin_density_<a>-<b>T_log   1x3: PSD de <sigma^alpha>_i en los sitios de los 3 LMMs
+                                    (de izquierda a derecha: D F F en DFF, F D F en FDF)
+    psd_lead_currents_<a>-<b>T_log  1x2: PSD de las corrientes de espin en el lead L y en el R
+    psd_bond_<i>-<j>_<a>-<b>T_log   1x1: PSD de la corriente de espin del enlace i -> j (m1 = -1), for each
+                                    pair of LMMs that are nearest neighbours (DFF/F1-2, FDF/Fm1-1)
+The PSD of the moments M_i is in the TDNEGF+LLG vs eLLG figures (plot_llg_two_moments.py).
+Cada panel mide (5, 4). Lineas punteadas verticales en los armonicos n Omega.
 
 PSD:  P(omega) = | sum_n w_n x_n e^{i omega t_n} |^2 / (sum_n w_n)^2
 con ventana de Hann w_n (o rectangular con --window rect). Con esta normalizacion
 una senal A cos(omega0 t) da un pico de altura (A/2)^2 en omega0 y una constante
 c da c^2 en omega = 0. La ventana de tiempo [a, b) en periodos del driver, contados
-desde t = 0 (por defecto los ultimos 10 periodos de la corrida: [10, 20) con Ω = 0.005,
-[25, 35) con Ω = 0.02 y el t_on actual), tiene un numero entero de periodos, asi que los armonicos
+desde t = 0 (por defecto los ultimos 30 periodos de la corrida), tiene un numero entero de periodos, asi que los armonicos
 n Omega caen sobre la malla de frecuencias; resolucion Omega / (b - a). El
 relleno con ceros (--pad) solo suaviza el dibujo de los picos.
 
@@ -49,15 +45,14 @@ from inbedding_leads_plot import (_fmt_axes, _sci_yaxis, _alpha_legend,  # noqa:
 
 COMP = (('x', SPIN_COLORS['sx']), ('y', SPIN_COLORS['sy']), ('z', SPIN_COLORS['sz']))
 WLAB = r'$\omega/\Omega$'
-ESCALAS = ('log', 'lin')
+ESCALAS = ('log',)
 
 
 def _save(fig, outdir, name):
     fig.tight_layout()
-    for ext in ('jpg', 'svg', 'pdf'):
-        path = os.path.join(outdir, f'{name}.{ext}')
-        fig.savefig(path, bbox_inches='tight', dpi=300)
-        print(f'  -> {path}')
+    path = os.path.join(outdir, f'{name}.jpg')
+    fig.savefig(path, bbox_inches='tight', dpi=300)
+    print(f'  -> {path}')
     plt.close(fig)
 
 
@@ -99,7 +94,7 @@ def _ylim(ax, pmax, escala):
 
 def panel_psd(ax, curvas, escala, wmax, twin=False):
     """
-    curvas: lista de (omega, P, color). Punteadas en Omega y 2 Omega.
+    curvas: lista de (omega, P, color). Punteadas en n Omega.
     Con twin=True y escala lineal, la componente y (verde) va en un segundo eje
     a la derecha, en verde; x y z quedan en el eje izquierdo. Devuelve ese eje
     derecho (o None).
@@ -111,7 +106,7 @@ def panel_psd(ax, curvas, escala, wmax, twin=False):
 
     for om, Pw, col in izq:
         ax.plot(om, Pw, '-', color=col, lw=1.5, zorder=3)
-    for n in (1, 2):
+    for n in range(1, int(wmax) + 1):
         ax.axvline(n, color='0.5', ls=':', lw=1.2, zorder=1)
     _ylim(ax, max(Pw.max() for _, Pw, _ in izq), escala)
     ax.set_xlim(0.0, wmax)
@@ -184,9 +179,9 @@ def main():
     ap = argparse.ArgumentParser(description='PSD (|FT|^2) de una corrida de los setups.')
     ap.add_argument('run')
     ap.add_argument('--t-start', type=float, default=None,
-                    help='inicio de la ventana (periodos; defecto: t_final/T - 10)')
+                    help='inicio de la ventana (periodos; defecto: t_final/T - 30)')
     ap.add_argument('--t-end', type=float, default=None, help='fin de la ventana (periodos; defecto: t_final/T)')
-    ap.add_argument('--wmax', type=float, default=3.0, help='omega/Omega maximo')
+    ap.add_argument('--wmax', type=float, default=5.0, help='omega/Omega maximo')
     ap.add_argument('--window', choices=['hann', 'rect'], default='hann')
     ap.add_argument('--pad', type=int, default=8, help='factor de relleno con ceros (solo dibujo)')
     args = ap.parse_args()
@@ -197,13 +192,17 @@ def main():
     txt = open(os.path.join(run, 'params.txt'), encoding='utf-8').read()
     nT = round(float(re.search(r't_final = ([0-9.eE+-]+)', txt).group(1)) / T)   # periodos totales
     b = args.t_end if args.t_end is not None else float(nT)
-    a = args.t_start if args.t_start is not None else b - 10.0
+    a = args.t_start if args.t_start is not None else b - 30.0
+    t_on = float(re.search(r't_on = t_relax = ([0-9.eE+-]+)', txt).group(1))
+    if args.t_start is None and a * T < t_on - 1e-6:
+        raise SystemExit(f'{run}: less than 30 driver periods; give the window with --t-start')
     figdir = os.path.join(run, 'figures')
     os.makedirs(figdir, exist_ok=True)
     tag = f'{a:g}-{b:g}T'
     kw = dict(Omega=Omega, window=args.window, pad=args.pad, wmax=args.wmax)
     roles, sites = list(geo['role']), [int(s) for s in geo['site']]
-    tit_sitio = [rf'$\text{{i}}={s}\ (\text{{{r}}})$' for s, r in zip(sites, roles)]
+    sD = sites[roles.index('D')]                                      # sites relative to the driver: s - sD
+    tit_sitio = [rf'$\text{{i}}={s - sD}\ (\text{{{r}}})$' for s, r in zip(sites, roles)]
     print(f'{run}\n  ventana [{a:g}T, {b:g}T), {args.window}, resolucion {1 / (b - a):.3f} Omega')
 
     # 1. densidades de espin en los sitios de los LMMs
@@ -214,46 +213,39 @@ def main():
         t = d['t'].to_numpy()
         pan1.append([(*psd(t, d[f's{c}'].to_numpy(), **kw), col) for c, col in COMP])
 
-    # 2. trayectorias de los LMMs
-    dm = ventana(pd.read_csv(os.path.join(run, 'spins_t.csv')), T, a, b)
-    t = dm['t'].to_numpy()
-    pan2 = [[(*psd(t, dm[f'M{m}_{c}'].to_numpy(), **kw), col) for c, col in COMP]
-            for m in range(1, len(sites) + 1)]
-
-    # 3. corrientes de espin en los leads
+    # 2. corrientes de espin en los leads
     dl = ventana(pd.read_csv(os.path.join(run, 'lead_currents_t.csv')), T, a, b)
     t = dl['t'].to_numpy()
-    pan3 = [[(*psd(t, dl[f'Is{c}_{lead}'].to_numpy(), **kw), col) for c, col in COMP]
+    pan2 = [[(*psd(t, dl[f'Is{c}_{lead}'].to_numpy(), **kw), col) for c, col in COMP]
             for lead in ('L', 'R')]
 
-    # 4. corriente de espin del enlace F -> F (solo si los F son primeros vecinos)
-    fr = [s for s, r in zip(sites, roles) if r == 'F']
-    i, j = fr[0], fr[1]
-    pan4 = None
-    if j - i == 1:
+    # 3. spin current of each bond between LMMs that are nearest neighbours
+    enl = [(i, j) for i, j in zip(sites[:-1], sites[1:]) if j - i == 1]
+    pan3 = {}
+    if enl:
         dfb = pd.read_csv(os.path.join(run, 'bond_rho_t.csv'))
-        dfb = dfb[(dfb['n'] == i) & (dfb['m'] == j)]
-        tb, _, IS, im = bond_currents(dfb, pd.read_csv(os.path.join(run, 'bond_H.csv')), 'C', i, j)
-        sel = (tb >= a * T) & (tb < b * T)
-        print(f'  enlace {i} -> {j}: max|Im|/max|Re| = {im:.1e}')
-        pan4 = [[(*psd(tb[sel], IS[sel, c], **kw), col) for c, (_, col) in enumerate(COMP)]]
+        dfh = pd.read_csv(os.path.join(run, 'bond_H.csv'))
+        for i, j in enl:
+            tb, _, IS, im = bond_currents(dfb[(dfb['n'] == i) & (dfb['m'] == j)], dfh, 'C', i, j)
+            sel = (tb >= a * T) & (tb < b * T)
+            print(f'  enlace {i - sD} -> {j - sD}: max|Im|/max|Re| = {im:.1e}')
+            pan3[(i, j)] = [[(*psd(tb[sel], IS[sel, c], **kw), col) for c, (_, col) in enumerate(COMP)]]
     else:
-        print(f'  AVISO: los F (sitios {i}, {j}) no son primeros vecinos: se omite psd_bond')
+        print('  no LMMs at nearest-neighbour sites: psd_bond is skipped')
 
     for esc in ESCALAS:
         figura_paneles(pan1, tit_sitio, [r'PSD $\langle\hat{\sigma}^{\alpha}_{\text{i}}\rangle$'] * 3,
                        esc, args.wmax, figdir, f'psd_spin_density_{tag}', fila=True, twin=True,
                        ylabel_der=r'PSD $\langle\hat{\sigma}^{y}_{\text{i}}\rangle$')
-        figura_paneles(pan2, tit_sitio, [r'PSD $M^{\alpha}_{\text{i}}$'] * 3,
-                       esc, args.wmax, figdir, f'psd_lmm_{tag}', fila=True, twin=True,
-                       ylabel_der=r'PSD $M^{y}_{\text{i}}$')
-        figura_paneles(pan3, [r'$\text{lead}\ L$', r'$\text{lead}\ R$'],
+        figura_paneles(pan2, [r'$\text{lead}\ L$', r'$\text{lead}\ R$'],
                        [r'PSD $\text{I}^{\text{S}_{\alpha}}$'] * 2,
                        esc, args.wmax, figdir, f'psd_lead_currents_{tag}', fila=True)
-        if pan4 is not None:
-            figura_paneles(pan4, [rf'$\text{{i}}={i}\ (\text{{F}})\rightarrow \text{{j}}={j}\ (\text{{F}})$'],
+        for (i, j), pan in pan3.items():
+            ri, rj = roles[sites.index(i)], roles[sites.index(j)]
+            nom = '-'.join(str(s - sD).replace('-', 'm') for s in (i, j))
+            figura_paneles(pan, [rf'$\text{{i}}={i - sD}\ (\text{{{ri}}})\rightarrow \text{{j}}={j - sD}\ (\text{{{rj}}})$'],
                            [r'PSD $\text{I}^{\text{S}_{\alpha}}_{\text{i}\rightarrow\text{j}}$'],
-                           esc, args.wmax, figdir, f'psd_bond_{i}-{j}_{tag}')
+                           esc, args.wmax, figdir, f'psd_bond_{nom}_{tag}')
 
 
 if __name__ == '__main__':

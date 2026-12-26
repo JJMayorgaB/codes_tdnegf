@@ -125,12 +125,39 @@ def td_handle():
     return Line2D([], [], color='k', **LS_TD, label='TDNEGF+LLG')
 
 
-def _leyenda_metodos(ax, con_td):
+def hueco_curvas(ys, lo, hi):
+    """Center and height (fractions of the axis lo..hi) of the largest blank band between the curves:
+    the space between the y component and the x, z components."""
+    f = np.sort((np.concatenate([np.ravel(y) for y in ys]) - lo) / (hi - lo))
+    d = np.diff(f)
+    k = int(np.argmax(d))
+    return 0.5 * (f[k] + f[k + 1]), d[k]
+
+
+def leyenda_dos_filas(ax, con_td, xc=0.5, yc=None, alto=0.24):
+    """Legend of the TDNEGF+LLG vs eLLG figures, always in two rows:
+           alpha = x, y, z
+           TDNEGF+LLG  eLLG
+    centered in the blank band between the curves of the panel (or at (xc, yc) if yc is given). If the
+    band is too narrow, the axis is extended at the top and the legend goes there."""
+    if yc is None:
+        ys = [ln.get_ydata() for ln in ax.get_lines() if len(ln.get_ydata()) > 2]
+        lo, hi = ax.get_ylim()
+        yc, h = hueco_curvas(ys, lo, hi)
+        if h < alto:
+            top = hi + 0.45 * (hi - lo)
+            ax.set_ylim(lo, top)
+            yc = (0.5 * (hi + top) - lo) / (top - lo)
+    lab = [r'$\alpha=$', r'x,', r'y,', r'z']
+    colr = ['black', SPIN_COLORS['sx'], SPIN_COLORS['sy'], SPIN_COLORS['sz']]
+    ax.add_artist(ax.legend([Line2D([], [], ls='none') for _ in lab], lab, loc='center',
+                            bbox_to_anchor=(xc, yc + 0.06), ncol=len(lab), frameon=False, fontsize=20,
+                            handlelength=0.0, handletextpad=0.0, columnspacing=0.45, labelcolor=colr))
     h = [Line2D([], [], color='k', **LS_LLG, label='eLLG')]
     if con_td:
         h.insert(0, td_handle())
-    ax.add_artist(ax.get_legend())
-    ax.legend(handles=h, loc='center right', fontsize=14, frameon=False)
+    ax.legend(handles=h, loc='center', bbox_to_anchor=(xc, yc - 0.06), ncol=len(h), fontsize=14,
+              frameon=False, handlelength=1.4, columnspacing=0.9, handletextpad=0.4)
 
 
 # ---------------------------------------------------------------- trayectorias
@@ -164,9 +191,8 @@ def fig_cmp(llgdir, p, td, D, last, formats):
         ax.set_xlabel(TLAB); ax.set_xlim(0.0, xL.max())
         _fmt_axes(ax); _sci_yaxis(ax)
     axes[0].set_ylabel(r'$M^{\alpha}_{\text{i}}$')
-    axD = axes[1 if p['a'] < 0 else 0]                   # legends in the panel of the driver
-    _alpha_legend(axD)
-    _leyenda_metodos(axD, D is not None)
+    axD = axes[1 if p['a'] < 0 else 0]                   # legend in the panel of the driver
+    leyenda_dos_filas(axD, D is not None)
     if nota:
         print('  ' + nota)
     _save(fig, os.path.join(llgdir, 'figures'), 'spins_t_cmp', formats)
@@ -255,11 +281,10 @@ def fig_psd(llgdir, p, td, D, nper, wmax, pad, formats):
             _unificar_y(tw, mostrar=len(tw) - 1, lado='right')
         if ders[-1] is not None:
             ders[-1].set_ylabel(r'PSD $M^{y}_{\text{i}}$', color=SPIN_COLORS['sy'])
-        _alpha_legend(axes[0])
-        h = [Line2D([], [], color='k', **LS_LLG, label='eLLG')]
-        if PD is not None:
-            h.insert(0, td_handle())
-        axes[1].legend(handles=h, loc='upper right', fontsize=13, frameon=False)
+        if esc == 'log':                                     # room above the peaks for the legend
+            for ax in axes:
+                ax.set_ylim(top=ax.get_ylim()[1] * 1e3)
+        leyenda_dos_filas(axes[0], PD is not None, xc=0.64, yc=0.87)
         _save(fig, os.path.join(llgdir, 'figures'), f'psd_cmp_{esc}', formats)
     print(f'  PSD: ultimos {nper:g} periodos de cada simulacion (resolucion {1 / nper:.3f} Omega)')
 

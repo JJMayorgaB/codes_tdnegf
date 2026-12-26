@@ -43,7 +43,7 @@ from matplotlib.ticker import FixedLocator, MaxNLocator, NullLocator
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-from plot_llg_two_moments import COMP, TLAB, WLAB, SPIN_COLORS, _fmt_axes, _sci_yaxis, psd, carpeta   # noqa: E402
+from plot_llg_two_moments import COMP, TLAB, WLAB, SPIN_COLORS, _fmt_axes, _sci_yaxis, psd, carpeta, hueco_curvas   # noqa: E402
 from plot_bond_current_llg import FF                                             # noqa: E402
 
 TD_ROOT = os.path.join(HERE, '..', '..', 'TDNEGF_LLG_implementation', 'y_precession')
@@ -72,7 +72,9 @@ def leer_llg(llgdir, tag, a, b, lab, kaxis, con_td=True):
         rel = os.path.join(carpeta(a, b), tag + '_buf4_adyn0p0')
         td = (os.path.join(TD_ROOT, 'output', rel) if lab is None else
               os.path.join(TD_ROOT, f'{kaxis}_anisotropy_output', rel, f'K_{lab}'))
-    return dict(Omega=num('Omega'), K=num('K'), tdnegf=os.path.normpath(td))
+    # the K = 0 runs before December 2026 do not write K
+    K = 0.0 if lab is None and not re.search(r'(?<![\w])K\s*=', txt) else num('K')
+    return dict(Omega=num('Omega'), K=K, tdnegf=os.path.normpath(td))
 
 
 def leer_td_K(td):
@@ -268,10 +270,14 @@ def main():
         for sp in ax.spines.values():
             sp.set_linewidth(FF['spine'])
 
-    # leyendas en (a), en la franja horizontal con menos puntos de las curvas; si no hay hueco,
-    # se abre espacio arriba
+    # leyendas en (a): centered in the blank band between the y curve and the x, z curves; if it is too
+    # narrow, en la franja horizontal con menos puntos de las curvas; si no hay hueco, se abre espacio arriba
     lo, hi = pa.get_ylim()
-    yc, ocup = _banda_libre([m.ravel() for m in (MD[0], ML[0]) if m is not None], lo, hi)
+    curvas_a = [m.ravel() for m in (MD[0], ML[0]) if m is not None]
+    yc, hueco = hueco_curvas(curvas_a, lo, hi)
+    ocup = 0.0
+    if hueco < 0.24:
+        yc, ocup = _banda_libre(curvas_a, lo, hi)
     if ocup > 0.02:
         top = hi + 0.6 * (hi - lo)
         # ticks solo en el rango de los datos (la franja de arriba es solo para las leyendas)
