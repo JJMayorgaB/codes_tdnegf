@@ -11,6 +11,8 @@ con X^S_{i,j} = (X_{i,j} + X_{j,i})/2,  X^A_{i,j} = (X_{i,j} - X_{j,i})/2.
 SOLO figuras (no llama a Julia). Lee kernels/<tag>/data/llg_elements_sites1-N.csv y
 escribe en kernels/<tag>/figures/additional/llg_alpha_ty_i1.{jpg,...}
 
+With signed sites (--sites=-10,10, the "=" is needed) the axis is j - i, because |i - j| mixes the two leads.
+
 Uso:
     python plot_additional_figures.py
     python plot_additional_figures.py --tag gso0p1_jsd0p2_th10deg_Om0p005 --sites 10 --formats jpg,svg,pdf
@@ -29,34 +31,34 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import plot_kernel_elements as K                       # noqa: E402  (rcParams, FORMATS)
 from plot_kernel_elements import P, _fmt_axes          # noqa: E402
-from plot_llg_elements import load, _save              # noqa: E402
+from plot_llg_elements import driver_line, load, one_decimal, parse_sites, _save   # noqa: E402
 
 TAG = 'gso0p1_jsd0p2_th10deg_Om0p005'
 
 
-def parts(M, i):
-    """X^S_{i,j}, X^A_{i,j} para j = 1..N."""
-    row, col = M[i - 1, :], M[:, i - 1]
+def parts(M, i, lo):
+    """X^S_{i,j}, X^A_{i,j} para j = lo..hi."""
+    row, col = M[i - lo, :], M[:, i - lo]
     return (row + col) / 2, (row - col) / 2
 
 
 def main():
     ap = argparse.ArgumentParser(description='α^{S,A}_{i,j} y t^{y,A}_{i,j} frente a |i-j|, i = 1.')
     ap.add_argument('--tag', default=TAG, help='carpeta kernels/<tag>')
-    ap.add_argument('--sites', type=int, default=10)
+    ap.add_argument('--sites', default='10', help='N (sites 1..N) or =M1,M2 (signed sites, e.g. --sites=-10,10)')
     ap.add_argument('--formats', default='jpg', help='formatos de las figuras, p. ej. jpg,svg,pdf')
     args = ap.parse_args()
 
     K.FORMATS[:] = [f.strip() for f in args.formats.split(',') if f.strip()]
-    N, i = args.sites, 1
-    fl = os.path.join(HERE, 'kernels', args.tag, 'data', f'llg_elements_sites1-{N}.csv')
+    (lo, hi, label), i = parse_sites(args.sites), 1
+    fl = os.path.join(HERE, 'kernels', args.tag, 'data', f'llg_elements_{label}.csv')
     K.need(os.path.isfile(fl), fl, 'julia llg_elements.jl (ver run_cluster.sh)')
-    X = load(fl, N)
+    X = load(fl, lo, hi)
 
-    j = np.arange(1, N + 1)
-    x = np.abs(i - j)
-    aS, aA = parts(X['α'], i)
-    _, tA = parts(X['ty'], i)
+    j = np.arange(lo, hi + 1)
+    x = np.abs(i - j) if lo >= 1 else j - i
+    aS, aA = parts(X['α'], i, lo)
+    _, tA = parts(X['ty'], i, lo)
 
     fig, axes = plt.subplots(1, 3, figsize=(5.0 * 3, 4.0))
     for ax, y, c, lab in zip(axes, (aS, aA, tA), ('black', 'red', 'black'),
@@ -65,11 +67,13 @@ def main():
         ax.set_ylabel(lab)
     for ax in axes:
         ax.axhline(0.0, color='0.6', lw=0.8, zorder=1)
-        ax.set_xlabel(r'$|i - j|$')
-        ax.set_xticks(x)
+        ax.set_xlabel(r'$|i - j|$' if lo >= 1 else r'$j - i$')
+        ax.set_xticks(x if lo >= 1 else [d for d in x if d % 3 == 0])
+        driver_line(ax, lo, -i)
         ax.text(1.0, 1.015, rf'$i={i}$', transform=ax.transAxes, ha='right', va='bottom', fontsize=15)
         _fmt_axes(ax)
         P._sci_yaxis(ax)
+        one_decimal(ax, lo)
     _save(fig, os.path.join(HERE, 'kernels', args.tag, 'figures', 'additional'), f'llg_alpha_ty_i{i}')
 
 

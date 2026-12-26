@@ -25,6 +25,12 @@ Uso:
     python plot_kernel_elements.py --tag <tag> --what kernel --configs "1,2;3,6;5,9"
     python plot_kernel_elements.py --tag <tag> --sites 10 --formats jpg,pdf
     python plot_kernel_elements.py                      # sin --tag: params.txt de DFF/F1-2 (como antes)
+    python plot_kernel_elements.py --tag <tag> --grids="-1,1;-3,3;-4,4"
+
+Signed sites (m <= -1 left lead, m >= 1 right lead): accepted in --pairs, --configs and --grids; the "=" is needed
+when the value starts with "-". --grids makes ONLY the 2x2 grids of those configurations, without the figures of
+each pair: chi and i d_omega chi (_gamma, _Omega) and chi(tau), 30 figures per configuration, in
+figures/configs/F{a}-{b}/ (negative sites with "m": Fm1-1, as in the folders of the results).
 """
 
 import argparse
@@ -60,12 +66,22 @@ def parse_pairs(s):
         if not tok:
             continue
         m, n = (int(x) for x in tok.split(','))
-        if m < 1 or n < 1:
-            raise SystemExit(f'par {tok}: los sitios del lead son m, n >= 1')
+        if m == 0 or n == 0:
+            raise SystemExit(f'pair {tok}: lead sites are m, n != 0 (0 is the driver)')
         out.append((m, n))
     if not out:
         raise SystemExit('--pairs vacio')
     return out
+
+
+def ij(m, n):
+    """Subscript of a pair: '12' as before, '-1,1' (comma) if a site is negative."""
+    return f'{m},{n}' if m < 0 or n < 0 else f'{m}{n}'
+
+
+def cname(a, b):
+    """Name of a configuration: '1-2', 'm1-1' (negative sites with 'm', as in the folders of the results)."""
+    return '-'.join(str(s).replace('-', 'm') for s in (a, b))
 
 
 def pairs_str(pairs):
@@ -186,11 +202,11 @@ def plot_pair(df, m, n, comp, outdir, xlim, full_y=False):
              label=r'$\alpha+\beta$ ($\uparrow_y$)')
     ax0.plot(w, ldos(al - be), '-', color=COLORS['dn'], lw=1.4, zorder=3,
              label=r'$\alpha-\beta$ ($\downarrow_y$)')
-    ax0.set_ylabel(rf'$-\frac{{1}}{{\pi}}\,\mathrm{{Im}}\,\mathcal{{G}}^{{{sup}}}_{{{m}{n},0}}(\omega)$')
+    ax0.set_ylabel(rf'$-\frac{{1}}{{\pi}}\,\mathrm{{Im}}\,\mathcal{{G}}^{{{sup}}}_{{{ij(m, n)},0}}(\omega)$')
 
     ax1.plot(w, ldos(gp), '-', color=COLORS['p'], lw=1.4, zorder=3, label=r'$k=+1$: $\gamma_{+}$')
     ax1.plot(w, ldos(gm), '-', color=COLORS['m'], lw=1.4, zorder=3, label=r'$k=-1$: $\gamma_{-}$')
-    ax1.set_ylabel(rf'$-\frac{{1}}{{\pi}}\,\mathrm{{Im}}\,\mathcal{{G}}^{{{sup}}}_{{{m}{n},\pm1}}(\omega)$')
+    ax1.set_ylabel(rf'$-\frac{{1}}{{\pi}}\,\mathrm{{Im}}\,\mathcal{{G}}^{{{sup}}}_{{{ij(m, n)},\pm1}}(\omega)$')
 
     lo, hi = xlim if xlim is not None else (w.min(), w.max())
     for ax, tag in ((ax0, '(a)'), (ax1, '(b)')):
@@ -264,8 +280,8 @@ def plot_kernel(datadir, figdir, m, n, vals, gxlim=3.5):
     for comp, (ab, k) in KCOMP.items():
         sub = os.path.join(figdir, f'm{m}n{n}', 'kernel', comp)
         os.makedirs(sub, exist_ok=True)
-        for q, lab in (('chi', rf'$\check{{\chi}}^{{{ab}}}_{{{m}{n},{k}}}(\omega)$'),
-                       ('idchi', rf'$i\,\partial_\omega\check{{\chi}}^{{{ab}}}_{{{m}{n},{k}}}(\omega)$')):
+        for q, lab in (('chi', rf'$\check{{\chi}}^{{{ab}}}_{{{ij(m, n)},{k}}}(\omega)$'),
+                       ('idchi', rf'$i\,\partial_\omega\check{{\chi}}^{{{ab}}}_{{{ij(m, n)},{k}}}(\omega)$')):
             for suf, win, u, xlab, lim in views:
                 d = df[df['window'] == win].sort_values('omega')
                 x = d['omega'].to_numpy() / u
@@ -290,11 +306,11 @@ def config_pairs(a, b):
     return [(a, a), (a, b), (b, a), (b, b)]
 
 
-def plot_kernel_grid(datadir, figdir, pairs, vals, gxlim=3.5, label='all'):
+def plot_kernel_grid(datadir, figdir, pairs, vals, gxlim=3.5, label='all', full=True):
     """Mallas en sitios (i por columnas, j por filas) de los pares dados (una configuracion
     D-F-F: (a,a)(a,b)(b,a)(b,b)): una figura por componente (6) y cantidad (χ̌, i∂_ωχ̌), en
     las 3 ventanas -> 36, en figures/configs/F<label>/kernel/<comp>/. Re e Im superpuestas;
-    cada panel con su propio eje y."""
+    cada panel con su propio eje y. full=False: without the _gamma_full window (24 figures)."""
     sites = sorted({m for m, _ in pairs} | {n for _, n in pairs})
     nS = len(sites)
     data = {(m, n): pd.read_csv(os.path.join(datadir, f'kernel_chi_m{m}n{n}.csv'), comment='#')
@@ -304,6 +320,7 @@ def plot_kernel_grid(datadir, figdir, pairs, vals, gxlim=3.5, label='all'):
     views = (('gamma', 'gamma', gt, r'$\omega/\tilde{\gamma}$', gxlim),
              ('gamma_full', 'gamma', gt, r'$\omega/\tilde{\gamma}$', None),
              ('Omega', 'Omega', vals['Omega'], r'$\omega/\Omega$', None))
+    views = [v for v in views if full or v[0] != 'gamma_full']
     handles = [Line2D([], [], color=KCOLORS[pt], lw=2.0) for pt in ('Re', 'Im')]
     for comp, (ab, k) in KCOMP.items():
         for q, lab in (('chi', rf'$\check{{\chi}}^{{{ab}}}_{{ij,{k}}}(\omega)$'),
@@ -336,6 +353,8 @@ def plot_kernel_grid(datadir, figdir, pairs, vals, gxlim=3.5, label='all'):
                         if r == nS - 1:
                             ax.set_xlabel(xlab)
                         _fmt_axes(ax)
+                        if not full:
+                            P._sci_yaxis(ax)
                 fig.tight_layout()
                 # la cantidad graficada va como titulo de la leyenda, en el hueco libre del primer panel
                 ax0 = next(a for a in axes.ravel() if a.axison)
@@ -406,18 +425,19 @@ def _tau_curve(ax, tau, z, tplot):
     _fmt_axes(ax)
 
 
-def plot_tau(datadir, figdir, pairs, tplot=200.0, configs=()):
+def plot_tau(datadir, figdir, pairs, tplot=200.0, configs=(), per_pair=True):
     """χ̌_k(τ), τ ∈ [0, tplot]: una figura por par y componente, y la malla 2x2 por
-    componente para cada configuracion (a,b) en figures/configs/F{a}-{b}/kernel_tau/."""
+    componente para cada configuracion (a,b) en figures/configs/F{a}-{b}/kernel_tau/.
+    per_pair=False: only the grids."""
     data = {pr: load_tau(datadir, *pr) for pr in pairs}
     handles = [Line2D([], [], color=KCOLORS[pt], lw=2.0) for pt in ('Re', 'Im')]
     labs = [r'$\mathrm{Re}$', r'$\mathrm{Im}$']
     for comp, (ab, k) in KCOMP.items():
-        for (m, n), (tau, chi) in data.items():
+        for (m, n), (tau, chi) in data.items() if per_pair else ():
             fig, ax = plt.subplots(figsize=(6.4, 4.6))
             _tau_curve(ax, tau, chi[comp], tplot)
             ax.set_xlabel(r'$\tau$')
-            ax.set_ylabel(rf'$\check{{\chi}}^{{{ab}}}_{{{m}{n},{k}}}(\tau)$')
+            ax.set_ylabel(rf'$\check{{\chi}}^{{{ab}}}_{{{ij(m, n)},{k}}}(\tau)$')
             ax.legend(handles, labs, loc='best', frameon=False, fontsize=14, handlelength=1.6)
             _save_fig(fig, os.path.join(figdir, f'm{m}n{n}', 'kernel_tau', comp), f'kernel_tau_{comp}_m{m}n{n}')
         for (fa, fb) in configs:
@@ -429,6 +449,8 @@ def plot_tau(datadir, figdir, pairs, tplot=200.0, configs=()):
                     ax = axes[r, c]
                     tau, chi = data[(i, j)]
                     _tau_curve(ax, tau, chi[comp], tplot)
+                    if not per_pair:
+                        P._sci_yaxis(ax)
                     if r == 0:
                         ax.set_title(rf'$i={i}$', fontsize=22, pad=10)
                     if c == 0:
@@ -441,8 +463,8 @@ def plot_tau(datadir, figdir, pairs, tplot=200.0, configs=()):
             P._legend_en_hueco(ax0, handles, labs, ncol=1,
                                title=rf'$\check{{\chi}}^{{{ab}}}_{{ij,{k}}}(\tau)$',
                                fontsize=16, title_fontsize=18, handlelength=1.5)
-            _save_fig(fig, os.path.join(figdir, 'configs', f'F{fa}-{fb}', 'kernel_tau', comp),
-                      f'kernel_tau_{comp}_F{fa}-{fb}')
+            _save_fig(fig, os.path.join(figdir, 'configs', f'F{cname(fa, fb)}', 'kernel_tau', comp),
+                      f'kernel_tau_{comp}_F{cname(fa, fb)}')
 
 
 def _block(Z, fr, fc):
@@ -538,7 +560,7 @@ def plot_tmaps(datadir, figdir, pairs, vals, tplot=200.0, npix=800, configs=()):
                 if imrel > 1e-6:
                     print(f'  aviso: {spin} ({m},{n}) max|Im χ̌_0|/max|χ̌_0| = {imrel:.1e}')
                 fig, ax = plt.subplots(figsize=(6.4, 4.6))
-                _draw_map(ax, fig, Z, ext, rf"$\chi^{{{spin}}}_{{{m}{n}}}(t,t')$")
+                _draw_map(ax, fig, Z, ext, rf"$\chi^{{{spin}}}_{{{ij(m, n)}}}(t,t')$")
                 ax.set_xlabel(xl); ax.set_ylabel(yl)
                 _save_fig(fig, os.path.join(figdir, f'm{m}n{n}', 'kernel_tmap', spin),
                           f'kernel_tmap_{spin}_m{m}n{n}_{view}')
@@ -549,7 +571,7 @@ def plot_tmaps(datadir, figdir, pairs, vals, tplot=200.0, npix=800, configs=()):
                     for c, i in enumerate(sites):
                         ax = axes[r, c]
                         Z, ext = maps[(i, j)]
-                        _draw_map(ax, fig, Z, ext, rf"$\chi^{{{spin}}}_{{{i}{j}}}$")
+                        _draw_map(ax, fig, Z, ext, rf"$\chi^{{{spin}}}_{{{ij(i, j)}}}$")
                         if r == 0:
                             ax.set_title(rf'$i={i}$', fontsize=22, pad=10)
                         if c == 0:
@@ -559,8 +581,8 @@ def plot_tmaps(datadir, figdir, pairs, vals, tplot=200.0, npix=800, configs=()):
                         if r == nS - 1:
                             ax.set_xlabel(xl)
                 fig.tight_layout()
-                _save_fig(fig, os.path.join(figdir, 'configs', f'F{fa}-{fb}', 'kernel_tmap', spin),
-                          f'kernel_tmap_{spin}_F{fa}-{fb}_{view}')
+                _save_fig(fig, os.path.join(figdir, 'configs', f'F{cname(fa, fb)}', 'kernel_tmap', spin),
+                          f'kernel_tmap_{spin}_F{cname(fa, fb)}_{view}')
 
 
 def main():
@@ -569,6 +591,7 @@ def main():
     ap.add_argument('--sites', type=int, default=10, help='pares (i,j) ∈ [1,N]^2')
     ap.add_argument('--pairs', default=None, help='en vez de --sites: pares m,n separados por ";"')
     ap.add_argument('--configs', default='1,2;3,6;5,9', help='configuraciones D-F-F (a,b) de las mallas 2x2')
+    ap.add_argument('--grids', default=None, help='only the 2x2 grids of these configurations (see above)')
     ap.add_argument('--formats', default='jpg', help='formatos de las figuras, p. ej. jpg,svg,pdf')
     ap.add_argument('--what', choices=['all', 'harmonics', 'kernel', 'tau'], default='all')
     # kernel (ver kernel_elements.jl): dω = Ω/k-nomega, η (defecto 5dω), ventanas ±k-wide γ̃ y ±k-narrow Ω
@@ -620,6 +643,9 @@ def main():
         hint_p = f'--params {args.params}'
     figdir = os.path.join(HERE, 'kernels', tag, 'figures')
 
+    if args.grids:
+        args.configs = args.grids
+        args.pairs = pairs_str(sorted({pr for cf in parse_pairs(args.grids) for pr in config_pairs(*cf)}))
     pairs = parse_pairs(args.pairs) if args.pairs else \
         [(i, j) for i in range(1, args.sites + 1) for j in range(1, args.sites + 1)]
     configs = []
@@ -629,11 +655,11 @@ def main():
             if all(pr in pairs for pr in config_pairs(a, b)):
                 configs.append((a, b))
             else:
-                print(f'  configuracion F{a}-{b}: faltan pares en la lista pedida, se omite')
+                print(f'  configuracion F{cname(a, b)}: faltan pares en la lista pedida, se omite')
     label = f'--sites {args.sites}' if not args.pairs else f'--pairs "{args.pairs}"'
     print(f'kernels/{tag}   |   {len(pairs)} pares   |   configuraciones {configs}   |   formatos {FORMATS}')
 
-    if args.what in ('all', 'harmonics'):
+    if args.what in ('all', 'harmonics') and not args.grids:
         hp = [(1, 1)]
         path = csv_path(datadir, hp)
         eta = args.eta if args.eta is not None else 2 * (args.wmax - args.wmin) / (args.nw - 1)
@@ -649,10 +675,11 @@ def main():
         need(sign_ok([os.path.join(datadir, f'kernel_chi_m{m}n{n}.csv') for m, n in pairs]),
              f'kernel_chi_m*n*.csv en {datadir} con el signo viejo (-i J_sd)',
              f'python fix_kernel_sign.py --tag {tag}   (en local, sin recalcular)')
-        for m, n in pairs:
+        for m, n in pairs if not args.grids else ():
             plot_kernel(datadir, figdir, m, n, vals, args.k_xlim)
         for (a, b) in configs:
-            plot_kernel_grid(datadir, figdir, config_pairs(a, b), vals, args.k_xlim, f'{a}-{b}')
+            plot_kernel_grid(datadir, figdir, config_pairs(a, b), vals, args.k_xlim, cname(a, b),
+                             full=not args.grids)
 
     if args.what in ('all', 'tau'):
         need(tau_matches(datadir, pairs, vals, tau_cfg(args, vals)), f'kernel_tau_m*n*.csv en {datadir}',
@@ -660,8 +687,9 @@ def main():
         need(sign_ok([os.path.join(datadir, f'kernel_tau_m{m}n{n}.csv') for m, n in pairs]),
              f'kernel_tau_m*n*.csv en {datadir} con el signo viejo (-i J_sd)',
              f'python fix_kernel_sign.py --tag {tag}   (en local, sin recalcular)')
-        plot_tau(datadir, figdir, pairs, args.t_plot, configs)
-        plot_tmaps(datadir, figdir, pairs, vals, args.t_plot, args.t_npix, configs)
+        plot_tau(datadir, figdir, pairs, args.t_plot, configs, per_pair=not args.grids)
+        if not args.grids:
+            plot_tmaps(datadir, figdir, pairs, vals, args.t_plot, args.t_npix, configs)
 
 
 if __name__ == '__main__':
