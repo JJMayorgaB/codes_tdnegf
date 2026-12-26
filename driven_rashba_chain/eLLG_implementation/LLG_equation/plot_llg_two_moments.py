@@ -12,7 +12,7 @@ FDF (--sites=-1,1): folder FDF/Fm1-1, and the panels go from left to right, F, D
                         numero entero de periodos para que caiga sobre la de TDNEGF: la fase del
                         driver coincide y el panel del D sirve de control.
     psd_cmp_{log,lin}   1x3 (D, F1, F2): PSD de M^alpha_m en los ultimos --psd-periods periodos de
-                        cada simulacion (TDNEGF en circulos, LLG continua). Misma definicion que
+                        cada simulacion (TDNEGF: one circle on each peak, LLG continua). Misma definicion que
                         psd_setup.py: P(w) = |Σ w_n x_n e^{iwt_n}|^2/(Σ w_n)^2 con ventana de Hann,
                         A cos(w0 t) -> pico (A/2)^2; en la escala lineal la componente y va en un
                         eje derecho propio (verde).
@@ -53,7 +53,6 @@ TDROOT = os.path.join(HERE, '..', '..', 'TDNEGF_LLG_implementation', 'y_precessi
 LS_TD = dict(ls='--', lw=1.3)          # TDNEGF con --td-style dashed
 TD_STYLE = 'circles'                   # TDNEGF: circulos abiertos (defecto) o linea discontinua
 N_MARK_T = 70                          # circulos por curva en spins_t_cmp
-N_MARK_W = 90                          # circulos por curva en la PSD (en [0, wmax])
 LS_LLG = dict(ls='-', lw=1.6)          # LLG-Floquet
 YMIN_LOG = 1e-12                       # limite inferior de la PSD en escala log
 
@@ -134,7 +133,7 @@ def hueco_curvas(ys, lo, hi):
     return 0.5 * (f[k] + f[k + 1]), d[k]
 
 
-def leyenda_dos_filas(ax, con_td, xc=0.5, yc=None, alto=0.24):
+def leyenda_dos_filas(ax, con_td, xc=0.5, yc=None, alto=0.24, fs=14):
     """Legend of the TDNEGF+LLG vs eLLG figures, always in two rows:
            alpha = x, y, z
            TDNEGF+LLG  eLLG
@@ -156,7 +155,7 @@ def leyenda_dos_filas(ax, con_td, xc=0.5, yc=None, alto=0.24):
     h = [Line2D([], [], color='k', **LS_LLG, label='eLLG')]
     if con_td:
         h.insert(0, td_handle())
-    ax.legend(handles=h, loc='center', bbox_to_anchor=(xc, yc - 0.06), ncol=len(h), fontsize=14,
+    ax.legend(handles=h, loc='center', bbox_to_anchor=(xc, yc - 0.06), ncol=len(h), fontsize=fs,
               frameon=False, handlelength=1.4, columnspacing=0.9, handletextpad=0.4)
 
 
@@ -224,13 +223,36 @@ def _psd_final(df, cols, T, nper, Omega, wmax, pad):
     return {c: psd(t, d[c].to_numpy(), Omega, 'hann', pad, wmax) for c in cols}
 
 
+def _picos(w, P, piso, ancho=0.2, dc=False):
+    """Indices de los picos de P (maximo en ±ancho Omega y por encima de piso), para que los circulos
+    de TDNEGF caigan justo en el maximo y no se salten el pico al submuestrear. With dc=True the
+    maximum at omega = 0 (mean value) is also included."""
+    h = max(1, int(round(ancho / (w[1] - w[0]))))
+    out = []
+    for i in range(0 if dc else 1, len(P) - 1):
+        if P[i] > piso and P[i] == P[max(0, i - h):i + h + 1].max():
+            out.append(i)
+    return np.array(out, dtype=int)
+
+
+def td_picos(ax, om, Pw, col, piso):
+    """Spectrum of TDNEGF: one open circle exactly on each peak (or a dashed line)."""
+    if TD_STYLE == 'circles':
+        ip = _picos(om, Pw, piso, dc=True)
+        ax.plot(om[ip], Pw[ip], ls='none', marker='o', mfc='none', mec=col, ms=5, mew=1.0, zorder=5, clip_on=False)
+    else:
+        ax.plot(om, Pw, color=col, zorder=3, **LS_TD)
+
+
 def _panel(ax, curvas, escala, wmax):
     """curvas: (omega, P, color, estilo). En la escala lineal la componente y va al eje derecho."""
     cy = SPIN_COLORS['sy']
     izq = [c for c in curvas if not (escala == 'lin' and c[2] == cy)]
     der = [c for c in curvas if escala == 'lin' and c[2] == cy]
+    # smallest peak with a circle: the lower limit of the axis (log) or 0.5 % of its maximum (linear)
+    piso = lambda cs: YMIN_LOG if escala == 'log' else 5e-3 * max(Pw.max() for _, Pw, _, _ in cs)
     for om, Pw, col, st in izq:
-        td_plot(ax, om, Pw, col, N_MARK_W) if st == 'TD' else ax.plot(om, Pw, color=col, zorder=3, **st)
+        td_picos(ax, om, Pw, col, piso(izq)) if st == 'TD' else ax.plot(om, Pw, color=col, zorder=3, **st)
     for n in range(1, int(wmax) + 1):
         ax.axvline(n, color='0.5', ls=':', lw=1.2, zorder=1)
     _ylim(ax, max(Pw.max() for _, Pw, _, _ in izq), escala)
@@ -245,7 +267,7 @@ def _panel(ax, curvas, escala, wmax):
     ax.tick_params(axis='y', right=False)
     ax2 = ax.twinx()
     for om, Pw, col, st in der:
-        td_plot(ax2, om, Pw, col, N_MARK_W) if st == 'TD' else ax2.plot(om, Pw, color=col, zorder=3, **st)
+        td_picos(ax2, om, Pw, col, piso(der)) if st == 'TD' else ax2.plot(om, Pw, color=col, zorder=3, **st)
     _ylim(ax2, max(Pw.max() for _, Pw, _, _ in der), escala)
     ax2.tick_params(axis='y', direction='in', right=True, left=False, size=5.0, width=1.0, colors=cy)
     ax2.spines['right'].set_color(cy)
@@ -284,7 +306,7 @@ def fig_psd(llgdir, p, td, D, nper, wmax, pad, formats):
         if esc == 'log':                                     # room above the peaks for the legend
             for ax in axes:
                 ax.set_ylim(top=ax.get_ylim()[1] * 1e3)
-        leyenda_dos_filas(axes[0], PD is not None, xc=0.64, yc=0.87)
+        leyenda_dos_filas(axes[0], PD is not None, xc=0.62, yc=0.87, fs=12)
         _save(fig, os.path.join(llgdir, 'figures'), f'psd_cmp_{esc}', formats)
     print(f'  PSD: ultimos {nper:g} periodos de cada simulacion (resolucion {1 / nper:.3f} Omega)')
 

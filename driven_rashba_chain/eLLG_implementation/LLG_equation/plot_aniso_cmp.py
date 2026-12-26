@@ -43,7 +43,7 @@ from matplotlib.ticker import FixedLocator, MaxNLocator, NullLocator
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-from plot_llg_two_moments import COMP, TLAB, WLAB, SPIN_COLORS, _fmt_axes, _sci_yaxis, psd, carpeta, hueco_curvas   # noqa: E402
+from plot_llg_two_moments import COMP, TLAB, WLAB, SPIN_COLORS, _fmt_axes, _sci_yaxis, psd, carpeta, hueco_curvas, _picos   # noqa: E402
 from plot_bond_current_llg import FF                                             # noqa: E402
 
 TD_ROOT = os.path.join(HERE, '..', '..', 'TDNEGF_LLG_implementation', 'y_precession')
@@ -91,17 +91,6 @@ def _circulos(ax, x, y, col, n_mark, extra=None):
     if extra is not None:
         idx = np.union1d(idx, extra)
     ax.plot(x[idx], y[idx], ls='none', marker='o', mfc='none', mec=col, ms=FF['ms'], mew=FF['mew'], zorder=3)
-
-
-def _picos(w, P, piso, ancho=0.2):
-    """Indices de los picos de P (maximo en ±ancho Omega y por encima de piso), para que los circulos
-    de TDNEGF caigan justo en el maximo y no se salten el pico al submuestrear."""
-    h = max(1, int(round(ancho / (w[1] - w[0]))))
-    out = []
-    for i in range(1, len(P) - 1):
-        if P[i] > piso and P[i] == P[max(0, i - h):i + h + 1].max():
-            out.append(i)
-    return np.array(out, dtype=int)
 
 
 def _banda_libre(ys, lo, hi, alto=0.22, margen=0.04):
