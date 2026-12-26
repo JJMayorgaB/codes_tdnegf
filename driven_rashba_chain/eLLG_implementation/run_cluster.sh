@@ -15,12 +15,25 @@
 #   bash run_cluster.sh                 # 8 conjuntos en paralelo, 16 hilos cada uno
 #   THREADS=12 SITES=10 bash run_cluster.sh
 #   bash run_cluster.sh 1 6 7           # solo esos conjuntos
+#
+# Signed sites (left lead m <= -1, right lead m >= 1, without 0), step 1 is not repeated:
+#   SITES=-10,10 RUN=values bash run_cluster.sh   # chi(0), i d_omega chi(0), LLG elements and sbar, 400 pairs
+#   SITES=-10,10 RUN=curves bash run_cluster.sh   # kernel in omega and tau, the 300 pairs that are not in DFF
+# Output: *_sites-10-10.csv and kernel_{chi,tau}_m{m}n{n}.csv in kernels/<tag>/data/ (the DFF files are not
+# overwritten); logs in kernels/logs/sites-10-10_<RUN>_<tag>.log.
 set -u
 cd "$(dirname "$0")"
 
 THREADS=${THREADS:-16}
 SITES=${SITES:-10}
 JULIA=${JULIA:-julia}
+RUN=${RUN:-}
+case "$SITES" in
+  *,*) SIGNED=1; LABEL="sites${SITES/,/-}"
+       [ "$RUN" = values ] || [ "$RUN" = curves ] || { echo "signed SITES=$SITES needs RUN=values or RUN=curves"; exit 1; } ;;
+  *)   SIGNED=0; LABEL="sites1-${SITES}"
+       [ -z "$RUN" ] || { echo "RUN is only for signed sites (SITES=-10,10)"; exit 1; } ;;
+esac
 mkdir -p kernels/logs
 
 # tag | γ_SO | γ = sqrt(1-γ_SO²) (γ̃ = 1) | J_sd | θ (grados) | Ω
@@ -39,8 +52,22 @@ run_set () {
   local tag=$1 gso=$2 gam=$3 jsd=$4 th=$5 om=$6
   local log="kernels/logs/${tag}.log"
   local P=(--params none --tag "$tag" --gso "$gso" --gamma "$gam" --jsd "$jsd" --theta "$th" --Omega "$om")
+  [ "$SIGNED" -eq 1 ] && log="kernels/logs/${LABEL}_${RUN}_${tag}.log"
   (
     echo "=== $tag   (inicio $(date))"
+    if [ "$SIGNED" -eq 1 ]; then
+      if [ "$RUN" = values ]; then
+        "$JULIA" -t "$THREADS" kernel_elements.jl "${P[@]}" --chi0 --sites "$SITES"       || exit 1
+        "$JULIA" llg_elements.jl "kernels/${tag}/data/kernel_chi0_${LABEL}.csv" \
+                 --configs "-1,1;-3,3;-4,4"                                               || exit 1
+        "$JULIA" -t "$THREADS" kernel_elements.jl "${P[@]}" --sbar --sites "$SITES"       || exit 1
+      else
+        "$JULIA" -t "$THREADS" kernel_elements.jl "${P[@]}" --kernel --sites "$SITES" --skip-right || exit 1
+        "$JULIA" -t "$THREADS" kernel_elements.jl "${P[@]}" --tau --sites "$SITES" --skip-right    || exit 1
+      fi
+      echo "=== $tag   (fin $(date))"
+      exit 0
+    fi
     "$JULIA" -t "$THREADS" kernel_elements.jl "${P[@]}" --pairs "1,1"                   || exit 1
     "$JULIA" -t "$THREADS" kernel_elements.jl "${P[@]}" --chi0 --sites "$SITES"         || exit 1
     "$JULIA" llg_elements.jl "kernels/${tag}/data/kernel_chi0_sites1-${SITES}.csv"        || exit 1
@@ -55,7 +82,7 @@ run_set () {
 # conjuntos pedidos (por defecto los 8)
 if [ $# -gt 0 ]; then idx=("$@"); else idx=(1 2 3 4 5 6 7 8); fi
 
-echo "conjuntos: ${idx[*]}   hilos por conjunto: $THREADS   sitios: 1..$SITES"
+echo "conjuntos: ${idx[*]}   hilos por conjunto: $THREADS   $LABEL $RUN"
 for k in "${idx[@]}"; do
   read -r tag gso gam jsd th om <<< "${SETS[$((k-1))]}"
   echo "  lanzando $k: $tag"

@@ -55,6 +55,9 @@ Uso desde la linea de comandos (lo llama plot_kernel_elements.py):
       a η -> 0. Escribe sbar_sites1-10.csv (m, sx, sy, sz, n) para la LLG de los F.
       Para los 8 conjuntos: bash run_sbar.sh
     --sites N vale para --kernel, --tau y --chi0 (todos los pares de [1,N]^2) y --sbar (sitios 1..N).
+    --sites M1,M2 uses all the signed sites from M1 to M2 without 0 (the driver): m ≥ 1 right lead,
+      m ≤ -1 left lead. E.g. --sites -10,10: 400 pairs, label sites-10-10.
+    --skip-right (only --kernel and --tau): skips the pairs with m, n ≥ 1 (already computed for DFF).
     --tag NOMBRE fija la carpeta kernels/NOMBRE (si no, la de params.txt o la de los valores).
 
 Orden de las 12 columnas complejas (COEFS):
@@ -250,24 +253,29 @@ const COEFS = ("alpha_r", "beta_r", "gp_r", "gm_r",
                "alpha_l", "beta_l", "gp_l", "gm_l")
 
 """
-Los 12 escalares (α^μ, β^μ, γ^μ_±; μ = r, a, <) del par (m,n), m,n ≥ 1, a partir
+Los 12 escalares (α^μ, β^μ, γ^μ_±; μ = r, a, <) del par (m,n), a partir
 de las tablas de ω (T), el centro (C) y los parametros. Formulas de la seccion
 Overview, termino a termino.
+
+Signed sites, m, n ≠ 0 (m ≥ 1 right lead, m ≤ -1 left lead): |m|, |n| enter the powers
+of g₁₁ and of -γ̃ and min(|m|,|n|); the signed m, n enter the SOC phases; there is no
+free term between different leads (c^μ_{mn} = 0 if mn < 0).
 """
 function lead_coeffs(T::LeadTables, C::Central, m::Int, n::Int, p::KParams)
-    (m ≥ 1 && n ≥ 1) || throw(ArgumentError("sitios del lead: m, n ≥ 1"))
+    (m != 0 && n != 0) || throw(ArgumentError("lead sites: m, n ≠ 0 (0 is the driver)"))
     θs  = θSO(p)
+    am, an = abs(m), abs(n)
     d   = abs(m - n)
     cs, sn = cos((n - m) * θs), sin((n - m) * θs)
-    pre = T.mγ[m+n+1]                                   # (-γ̃)^{m+n}
+    pre = T.mγ[am+an+1]                                 # (-γ̃)^{|m|+|n|}
 
-    # lead libre: c^r_{mn}, c^a = conj, g< ∝ Im c^r
-    cr = T.mγ[d+1] * T.g0[d+2] * T.geo[min(m, n)]
+    # lead libre: c^r_{mn}, c^a = conj, g< ∝ Im c^r  (0 between different leads)
+    cr = m * n > 0 ? T.mγ[d+1] * T.g0[d+2] * T.geo[min(am, an)] : zero(T.g0[1])
     ca = conj(cr)
     cl = -2im * T.f0 * imag(cr)                         # g<_{mn} = cl e^{i(n-m)θ_SO σy}
 
-    g0m, g0n = T.g0[m+1], T.g0[n+1]
-    imn = imag(g0n)                                     # Im{[g₁₁ʳ(ω)]^n}
+    g0m, g0n = T.g0[am+1], T.g0[an+1]
+    imn = imag(g0n)                                     # Im{[g₁₁ʳ(ω)]^|n|}
 
     # P_k para k = 0, +1, -1 (gk = g₁₁ʳ(ω+kΩ), fk = f(ω+kΩ))
     @inline function Ps(gkm, fk)
@@ -279,8 +287,8 @@ function lead_coeffs(T::LeadTables, C::Central, m::Int, n::Int, p::KParams)
         return (rr = rr, aa = aa, la = la, ra = ra, rl = rl)
     end
     P0 = Ps(g0m, T.f0)
-    Pp = Ps(T.gp[m+1], T.fp)
-    Pm = Ps(T.gm[m+1], T.fm)
+    Pp = Ps(T.gp[am+1], T.fp)
+    Pm = Ps(T.gm[am+1], T.fm)
 
     # bloques [A cos + i B sin] y [B cos + i A sin]
     a_(A, B) = A * cs + im * B * sn
@@ -310,7 +318,7 @@ end
 
 "Version de un solo punto: los 12 escalares del par (m,n) en ω."
 lead_coeffs(ω::Real, m::Int, n::Int, p::KParams; η::Real) =
-    lead_coeffs(lead_tables(ω, p, η, max(m, n)), central(ω, p, η), m, n, p)
+    lead_coeffs(lead_tables(ω, p, η, max(abs(m), abs(n))), central(ω, p, η), m, n, p)
 
 # ---------------------------------------------------------------- matrices 2x2
 const σ0 = ComplexF64[1 0; 0 1]
@@ -341,7 +349,7 @@ Centro y tablas se calculan una vez por ω; el bucle en ω va en hilos.
 function harmonics_grid(ωs::AbstractVector{<:Real}, pairs::AbstractVector{Tuple{Int,Int}},
                         p::KParams; η::Real)
     isempty(pairs) && throw(ArgumentError("lista de pares vacia"))
-    Mmax = maximum(max(m, n) for (m, n) in pairs)
+    Mmax = maximum(max(abs(m), abs(n)) for (m, n) in pairs)
     H = Array{ComplexF64}(undef, length(ωs), length(pairs), length(COEFS))
     @threads for iω in eachindex(ωs)
         ω = ωs[iω]
@@ -385,7 +393,7 @@ withder = true devuelve tambien la tabla de ∂_ω (diferenciacion exacta con Je
 """
 function coeff_table(qs::AbstractVector{Int}, dω::Real, m::Int, n::Int, p::KParams;
                      η::Real, withder::Bool)
-    N = length(qs); Mmax = max(m, n)
+    N = length(qs); Mmax = max(abs(m), abs(n))
     V = Matrix{ComplexF64}(undef, 12, N)
     D = withder ? Matrix{ComplexF64}(undef, 12, N) : Matrix{ComplexF64}(undef, 0, 0)
     # primera llamada en el hilo principal: compila aqui (pila grande) y no dentro de
@@ -627,58 +635,59 @@ error es lineal en η, asi que se calcula con nΩ y 2nΩ y se extrapola a η -> 
 s̄ = 2 s̄(η/2) - s̄(η) (Richardson). Las partes imaginarias deben ser ~ 0.
 =#
 
-"s̄^x, s̄^y, s̄^z y n de los sitios 1..Ns con un nΩ dado. Devuelve (S (Ns,4), η, Nω)."
-function sbar_integrals(Ns::Int, p::KParams, nΩ::Int, margin::Real)
+"s̄^x, s̄^y, s̄^z y n de los sitios ms (con signo) con un nΩ dado. Devuelve (S (length(ms),4), η, Nω)."
+function sbar_integrals(ms::AbstractVector{Int}, p::KParams, nΩ::Int, margin::Real)
     dω = p.Ω / nΩ; η = 5 * dω
     Lmin = -(sqrt(4γt(p)^2 + p.J_sd^2) + margin)                   # banda + estados ligados
     Lmax = p.μ + (isfinite(p.β) ? 40 / p.β : 0.0) + 2p.Ω           # Fermi + replicas
     ωs = collect(floor(Int, Lmin / dω):ceil(Int, Lmax / dω)) .* dω
-    pairs = [(m, m) for m in 1:Ns]
+    pairs = [(m, m) for m in ms]
     H = harmonics_grid(ωs, pairs, p; η = η)
     w = dω / (2π)
-    S = zeros(ComplexF64, Ns, 4)
-    for m in 1:Ns
-        a  = w * sum(view(H, :, m, IAL)); b  = w * sum(view(H, :, m, IBL))
-        gp = w * sum(view(H, :, m, IGPL)); gm = w * sum(view(H, :, m, IGML))
-        S[m, 1] = gp - gm
-        S[m, 2] = -2im * b
-        S[m, 3] = -im * (gp + gm)
-        S[m, 4] = -2im * a
+    S = zeros(ComplexF64, length(ms), 4)
+    for (r, m) in enumerate(ms)
+        a  = w * sum(view(H, :, r, IAL)); b  = w * sum(view(H, :, r, IBL))
+        gp = w * sum(view(H, :, r, IGPL)); gm = w * sum(view(H, :, r, IGML))
+        S[r, 1] = gp - gm
+        S[r, 2] = -2im * b
+        S[r, 3] = -im * (gp + gm)
+        S[r, 4] = -2im * a
         # control de las trazas con las matrices 2x2: s̄ = Tr[σ (ρ₀ + ρ₊ + ρ₋)]
         ρ = -im * (a * σ0 + b * σy + gp * τp + gm * τm)
         sm = [tr(σ * ρ) for σ in (σx, σy, σz)]
-        maximum(abs.(sm .- S[m, 1:3])) < 1e-12 * max(1.0, maximum(abs.(sm))) ||
+        maximum(abs.(sm .- S[r, 1:3])) < 1e-12 * max(1.0, maximum(abs.(sm))) ||
             error("sbar: las trazas no coinciden en el sitio $m")
     end
     return S, η, length(ωs)
 end
 
 """
-Escribe <datadir>/sbar_sites1-<Ns>.csv con m, sx, sy, sz, n (extrapolados a η -> 0)
+Escribe <datadir>/sbar_<label>.csv con m, sx, sy, sz, n (extrapolados a η -> 0)
 para la LLG de los F (s̄_m del marco rotante).
 """
-function sbar_run(Ns::Int, p::KParams, c::KernelConfig, datadir::AbstractString)
+function sbar_run(ms::AbstractVector{Int}, p::KParams, c::KernelConfig, datadir::AbstractString, label::AbstractString)
     mkpath(datadir)
     t0 = time()
-    S1, η1, N1 = sbar_integrals(Ns, p, c.nΩ, c.margin)
-    S2, η2, N2 = sbar_integrals(Ns, p, 2c.nΩ, c.margin)
+    S1, η1, N1 = sbar_integrals(ms, p, c.nΩ, c.margin)
+    S2, η2, N2 = sbar_integrals(ms, p, 2c.nΩ, c.margin)
     S = 2 .* S2 .- S1                                              # Richardson η -> 0
     @printf("s̄: η = %.3e y %.3e (%d y %d puntos en ω), extrapolado a η -> 0  (%.1f s)\n",
             η1, η2, N1, N2, time() - t0)
     imx = maximum(abs.(imag.(S[:, 1:3]))) / max(maximum(abs.(real.(S[:, 1:3]))), 1e-300)
     cvg = maximum(abs.(S2[:, 1:3] .- S1[:, 1:3])) / max(maximum(abs.(S[:, 1:3])), 1e-300)
     @printf("  max |Im s̄| / max |s̄| = %.1e   cambio η -> η/2: %.1e (relativo)\n", imx, cvg)
-    path = joinpath(datadir, "sbar_sites1-$Ns.csv")
+    path = joinpath(datadir, "sbar_$label.csv")
     open(path, "w") do io
         @printf(io, "# gamma=%.15g gammaSO=%.15g J_sd=%.15g theta=%.15g Omega=%.15g mu=%.15g beta=%.15g eta=%.15g eta2=%.15g nOmega=%d margin=%.15g extrapolated=eta0\n",
                 p.γ, p.γSO, p.J_sd, p.θ, p.Ω, p.μ, p.β, η1, η2, c.nΩ, c.margin)
         println(io, "m,sx,sy,sz,n")
-        for m in 1:Ns
-            @printf(io, "%d,%.15e,%.15e,%.15e,%.15e\n", m, real(S[m, 1]), real(S[m, 2]), real(S[m, 3]), real(S[m, 4]))
+        for (r, m) in enumerate(ms)
+            @printf(io, "%d,%.15e,%.15e,%.15e,%.15e\n", m, real(S[r, 1]), real(S[r, 2]), real(S[r, 3]), real(S[r, 4]))
         end
     end
-    for m in 1:min(Ns, 3)
-        @printf("  m=%d  s̄ = (%+.6e, %+.6e, %+.6e)   n = %.6f\n", m, real.(S[m, :])...)
+    for (r, m) in enumerate(ms)
+        abs(m) ≤ 3 || continue
+        @printf("  m=%d  s̄ = (%+.6e, %+.6e, %+.6e)   n = %.6f\n", m, real.(S[r, :])...)
     end
     println("  -> ", path)
     return nothing
@@ -764,7 +773,7 @@ function coeff_tau(m::Int, n::Int, p::KParams, c::TauConfig)
     Δω = 2π / (N * dτ); ω0 = -π / dτ
     Nτ = ceil(Int, tmaxof(p, c) / dτ)
     2Nτ + 1 ≤ N || error("coeff_tau: la FFT es muy corta para τmax (sube log2N)")
-    Mmax = max(m, n); diag = m == n
+    Mmax = max(abs(m), abs(n)); diag = m == n
     X = Matrix{ComplexF64}(undef, N, 12)                      # columnas contiguas por escalar
     coeff_omega!(X, 1, ω0, m, n, p, η, Mmax, diag)            # compila en el hilo principal
     @threads for q in 1:N
@@ -976,6 +985,16 @@ function parse_pairs(s::AbstractString)
     return out
 end
 
+"Sites of --sites: N -> 1..N (label sites1-N); M1,M2 -> M1..M2 without 0 (label sitesM1-M2)."
+function parse_sites(s::AbstractString)
+    a = parse.(Int, split(s, ','))
+    length(a) in (1, 2) || error("--sites: use N or M1,M2")
+    lo, hi = length(a) == 1 ? (1, a[1]) : (a[1], a[2])
+    ms = [m for m in lo:hi if m != 0]
+    isempty(ms) && error("--sites $s: no sites")
+    return ms, "sites$lo-$hi"
+end
+
 """
 Copia de p con los campos de `kw` reemplazados (para barridos desde Julia):
     with(p; J_sd = 0.3, θ = deg2rad(20))
@@ -1030,6 +1049,7 @@ function main(args = ARGS)
     do_tau = false
     do_chi0 = false
     do_sbar = false
+    skip_right = false
     i = 1
     while i ≤ length(args)
         a = args[i]
@@ -1043,6 +1063,8 @@ function main(args = ARGS)
             do_chi0 = true; i += 1
         elseif a == "--sbar"
             do_sbar = true; i += 1
+        elseif a == "--skip-right"
+            skip_right = true; i += 1
         elseif haskey(opt, a) && i < length(args)
             opt[a] = args[i+1]; i += 2
         else
@@ -1055,15 +1077,16 @@ function main(args = ARGS)
         Base.invokelatest(validate, p)          # llamadas dinamicas: la inferencia de
         return nothing                          # main no recorre todo el arbol de llamadas
     end
-    # --sites N: todos los pares (i,j) ∈ [1,N]^2 (etiqueta sites1-N); si no, --pairs
+    skip_right && !(do_kernel || do_tau) && error("--skip-right: only with --kernel or --tau")
+    # --sites: all the pairs of the sites of parse_sites; si no, --pairs
     if isempty(opt["--sites"])
         pairs = parse_pairs(opt["--pairs"])
         plabel = join(["$m-$n" for (m, n) in pairs], "_")
     else
-        Ns = parse(Int, opt["--sites"])
-        pairs = [(m, n) for m in 1:Ns for n in 1:Ns]
-        plabel = "sites1-$Ns"
+        ms, plabel = parse_sites(opt["--sites"])
+        pairs = [(m, n) for m in ms for n in ms]
     end
+    skip_right && filter!(((m, n),) -> !(m ≥ 1 && n ≥ 1), pairs)
     # salida por defecto: kernels/<tag>/data/...
     # tag = carpeta del params.txt, o la etiqueta de los valores si hay overrides
     tag = !isempty(opt["--tag"]) ? opt["--tag"] : overridden ? param_tag(p) : run_tag(opt["--params"])
@@ -1080,10 +1103,10 @@ function main(args = ARGS)
     end
     if do_sbar
         c = KernelConfig(; nΩ = parse(Int, opt["--k-nomega"]), margin = parse(Float64, opt["--k-margin"]))
-        Ns = isempty(opt["--sites"]) ? 10 : parse(Int, opt["--sites"])
-        @printf("γ̃=%.4f θ_SO=%.4f J_sd=%.3f θ=%.1f° Ω=%.4g μ=%.2f β=%.1f | sitios 1..%d | hilos %d\n",
-                γt(p), θSO(p), p.J_sd, rad2deg(p.θ), p.Ω, p.μ, p.β, Ns, nthreads())
-        Base.invokelatest(sbar_run, Ns, p, c, datadir)
+        ms, slabel = parse_sites(isempty(opt["--sites"]) ? "10" : opt["--sites"])
+        @printf("γ̃=%.4f θ_SO=%.4f J_sd=%.3f θ=%.1f° Ω=%.4g μ=%.2f β=%.1f | %s | hilos %d\n",
+                γt(p), θSO(p), p.J_sd, rad2deg(p.θ), p.Ω, p.μ, p.β, slabel, nthreads())
+        Base.invokelatest(sbar_run, ms, p, c, datadir, slabel)
         return nothing
     end
     if do_chi0
