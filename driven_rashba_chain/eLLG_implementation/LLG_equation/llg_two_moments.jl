@@ -26,6 +26,12 @@ la LLG deja de ser autonoma. Como ẑ ⊥ ŷ (eje del Rashba), con K ≠ 0 el SO
 With --Kaxis y the axis is ŷ: H_K = -K Σ (M_j^y)^2 and ē(t) = R_y(-Ωt) ŷ = ŷ.
 La anisotropia es clasica: no cambia el kernel (𝒜̄, 𝒟̄, s̄).
 
+Layouts, from the signs of --sites a,b (signed distances to the driver, a < b):
+    1 ≤ a < b   DFF, both F in the right lead (folder DFF/F1-2); kernel files *_sites1-10.csv
+    a < 0 < b   FDF, one F in each lead (folder FDF/Fm1-1);      kernel files *_sites-10-10.csv
+The equation is the same; index 1 is always a and index 2 is b. The moments of the output CSV go
+from left to right, as in TDNEGF: D, F, F in DFF and F, D, F in FDF.
+
 Duracion: por defecto 100 periodos desde t0 (--periods N o --tfinal T), independiente
 de la duracion de TDNEGF. Convergencia al atractor (punto fijo o ciclo limite): al final
 se comparan ventanas consecutivas de --diag-window periodos (defecto 4): promedio de M̄_i
@@ -43,9 +49,13 @@ Entradas (sitios a, b del analitico; el indice 1 de la LLG es a y el 2 es b):
 Salidas en ../y_precession/output/DFF/F<a>-<b>/<tag>[_ic<etiqueta>]/; con --K ≠ 0 o --aniso-out en
 ../y_precession/<Kaxis>_anisotropy_output/DFF/F<a>-<b>/<tag>/K_<±me±n>[_ic<etiqueta>]/ (p. ej. K_-1e-3, K_+5e-2, K_0):
     spins_t_llg.csv    t, M1_x..M3_z: M1 = D (analitico), M2 = F1, M3 = F2 en el laboratorio
-                       (mismo formato que spins_t.csv de TDNEGF)
+                       (mismo formato que spins_t.csv de TDNEGF); in FDF, M1 = F1, M2 = D, M3 = F2
     spins_rot_llg.csv  lo mismo en el marco rotante (M̄)
-    params_llg.txt     todo lo usado: parametros, elementos, s̄, condicion inicial, diagnosticos
+    params_llg.txt     todo lo usado: parametros, elementos, s̄, condicion inicial, diagnosticos;
+                       with TDNEGF, max|ΔM| at equal times in the last 5 common periods; with a = -b,
+                       residual of the mirror relation M_{-m} = R_y(-4 m θ_SO) M_m (exact for K = 0
+                       and a mirror-symmetric initial state)
+In FDF the folders are FDF/Fm1-1 instead of DFF/F<a>-<b>.
 
 Uso:
     julia llg_two_moments.jl --tag gso0p1_jsd0p2_th10deg_Om0p005 --sites 3,6
@@ -63,6 +73,7 @@ Uso:
                                              # intercambio, damping y s̄ con |valor| < cutoff
                                              # (pares por partes S y A); la salida va a la misma carpeta
     Para todos los conjuntos y configuraciones DFF: bash run_llg_all.sh
+    FDF: --sites -1,1; all the sets and FDF configurations: LAYOUT=FDF bash run_llg_all.sh
 =#
 
 using LinearAlgebra
@@ -72,7 +83,7 @@ using DelimitedFiles
 const HERE   = @__DIR__
 const ANA    = joinpath(HERE, "..", "kernels")
 const OUTROOT = joinpath(HERE, "..", "y_precession")          # resultados de la eLLG, misma estructura que TDNEGF
-const TDROOT = joinpath(HERE, "..", "..", "TDNEGF_LLG_implementation", "y_precession", "output", "DFF")
+const TDROOT = joinpath(HERE, "..", "..", "TDNEGF_LLG_implementation", "y_precession", "output")
 const YHAT   = [0.0, 1.0, 0.0]
 
 const NAMES_A = ("J", "Γxx", "Γyy", "Γzz", "Γxz", "Γxy", "Γyz", "tx", "ty", "tz")
@@ -210,6 +221,9 @@ function parse_vec(s::AbstractString)
     return v ./ norm(v)
 end
 
+"Folder of the two F, as in common.jl: (1, 2) -> F1-2, (-1, 1) -> Fm1-1."
+seplabel(a::Int, b::Int) = "F" * join((replace(string(x), "-" => "m") for x in (a, b)), "-")
+
 "Etiqueta de K para la carpeta: 1e-3 -> +1e-3, -0.05 -> -5e-2."
 function klabel(K::Float64)
     K == 0.0 && return "0"
@@ -252,16 +266,19 @@ function main(args = ARGS)
     tag = opt["--tag"]; isempty(tag) && error("falta --tag")
     isempty(opt["--sites"]) && error("falta --sites a,b")
     a, b = parse.(Int, split(opt["--sites"], ','))
-    (1 ≤ a < b) || error("--sites: se espera 1 ≤ a < b (los F a la derecha del driver)")
+    (1 ≤ a < b || a < 0 < b) || error("--sites: use 1 ≤ a < b (DFF) or a < 0 < b (FDF)")
+    layout = a ≥ 1 ? "DFF" : "FDF"
+    sep = seplabel(a, b)
+    slab = layout == "DFF" ? "sites1-10" : "sites-10-10"        # label of the kernel files
 
     # ---- analitico
     ddir = joinpath(ANA, tag, "data")
-    fel = joinpath(ddir, "llg_elements_sites1-10.csv")
-    fsb = joinpath(ddir, "sbar_sites1-10.csv")
+    fel = joinpath(ddir, "llg_elements_$slab.csv")
+    fsb = joinpath(ddir, "sbar_$slab.csv")
     isfile(fel) || error("no encuentro $fel")
     isfile(fsb) || error("no encuentro $fsb (corre antes kernel_elements.jl --sbar / run_sbar.sh)")
     # los llg_elements no tienen encabezado: el signo del kernel se lee de su origen (kernel_chi0)
-    fk0 = joinpath(ddir, "kernel_chi0_sites1-10.csv")
+    fk0 = joinpath(ddir, "kernel_chi0_$slab.csv")
     get(read_meta(fk0), "chi_sign", "0") == "1" ||
         error("$fk0 no tiene chi_sign=1: kernel con el signo viejo (-i J_sd). " *
               "Corrige antes con  python fix_kernel_sign.py --tag $tag  (desde eLLG_implementation)")
@@ -293,7 +310,7 @@ function main(args = ARGS)
     # ---- TDNEGF
     tdir = opt["--tdnegf"]
     if isempty(tdir)
-        tdir = joinpath(TDROOT, "F$a-$b", tag * "_buf4_adyn0p0")
+        tdir = joinpath(TDROOT, layout, sep, tag * "_buf4_adyn0p0")
         isdir(tdir) || (tdir = "none")
     end
     has_td = tdir != "none"
@@ -321,6 +338,7 @@ function main(args = ARGS)
         col(site) = (r = findfirst(==(string(site)), geo[:, 2]); r === nothing && error("TDNEGF: no hay LMM en el sitio $site");
                      geo[r, 3] == "F" || error("TDNEGF: el sitio $site no es un F"); parse(Int, geo[r, 1]))
         mF = (col(sD + a), col(sD + b))
+        sD_m = parse(Int, geo[findfirst(==("D"), geo[:, 3]), 1])   # column of the driver
         dat = readdlm(joinpath(tdir, "spins_t.csv"), ',', Float64; skipstart = 1)
         target = isempty(opt["--t0"]) ? t_on + tp["t_rise"] : parse(Float64, opt["--t0"])
         r0 = findfirst(≥(target - 1e-9), dat[:, 1]); r0 === nothing && error("TDNEGF no llega a t0 = $target")
@@ -349,9 +367,9 @@ function main(args = ARGS)
     outdir = if !isempty(opt["--outdir"])
         opt["--outdir"]
     elseif K == 0.0 && !aniso_out
-        joinpath(OUTROOT, "output", "DFF", "F$a-$b", tag * ic_label(ic))
-    else                                                          # <Kaxis>_anisotropy_output/DFF/F<a>-<b>/<tag>/K_±me±n
-        joinpath(OUTROOT, Kaxis * "_anisotropy_output", "DFF", "F$a-$b", tag, "K_" * klabel(K) * ic_label(ic))
+        joinpath(OUTROOT, "output", layout, sep, tag * ic_label(ic))
+    else                                                          # <Kaxis>_anisotropy_output/<layout>/<sep>/<tag>/K_±me±n
+        joinpath(OUTROOT, Kaxis * "_anisotropy_output", layout, sep, tag, "K_" * klabel(K) * ic_label(ic))
     end
     f_lab = joinpath(outdir, "spins_t_llg.csv"); f_rot = joinpath(outdir, "spins_rot_llg.csv")
     if isfile(f_lab) && !overwrite
@@ -364,8 +382,8 @@ function main(args = ARGS)
     dt = parse(Float64, opt["--dt"])
     nsub = max(1, round(Int, dtout / dt)); h = dtout / nsub
     nout = floor(Int, (tf - t0) / dtout + 1e-9)
-    @printf("LLG F%d-%d  %s\n  J_sd=%.3g Ω=%.4g θ=%.1f°  K=%g  t0=%.2f  t_final=%.2f (%.2f T)  h=%.3g  ic=%s\n",
-            a, b, tag, Jsd, Ω, rad2deg(θ), K, t0, t0 + nout * dtout, nout * dtout / T, h, ic)
+    @printf("LLG %s %s  %s\n  J_sd=%.3g Ω=%.4g θ=%.1f°  K=%g  t0=%.2f  t_final=%.2f (%.2f T)  h=%.3g  ic=%s\n",
+            layout, sep, tag, Jsd, Ω, rad2deg(θ), K, t0, t0 + nout * dtout, nout * dtout / T, h, ic)
     MbD = [0.0, cos(θ), sin(θ)]
     M = vcat(Mb0[1], Mb0[2])
     traj = zeros(nout + 1, 7); traj[1, 1] = t0; traj[1, 2:7] = M
@@ -409,30 +427,57 @@ function main(args = ARGS)
     else
         push!(diaglines, "convergencia: corrida demasiado corta para comparar ventanas de $W periodos")
     end
+    # ---- comparison with TDNEGF at equal times, last 5 common periods (D: control of phase and columns)
+    if has_td
+        t_end = min(dat[end, 1], traj[end, 1]); t_ini = max(t_end - 5T, t0)
+        dmax = zeros(3); ncmp = 0
+        for r in axes(dat, 1)
+            t = dat[r, 1]
+            t_ini - 1e-3 ≤ t ≤ t_end + 1e-3 || continue
+            k = round(Int, (t - t0) / dtout) + 1
+            (1 ≤ k ≤ size(traj, 1) && abs(traj[k, 1] - t) ≤ 1e-3) || continue
+            R = Ry(Ω * (t - t_on))
+            for (q, m, v) in ((1, sD_m, MbD), (2, mF[1], traj[k, 2:4]), (3, mF[2], traj[k, 5:7]))
+                dmax[q] = max(dmax[q], maximum(abs.(R * v .- dat[r, 3m-1:3m+1])))
+            end
+            ncmp += 1
+        end
+        push!(diaglines, ncmp == 0 ? "comparison with TDNEGF: no common output times" :
+              @sprintf("comparison with TDNEGF, equal times, %.2f periods up to t = %.1f (%d samples): max|ΔM_D| = %.2e   max|ΔM_1| = %.2e   max|ΔM_2| = %.2e",
+                       (t_end - t_ini) / T, t_end, ncmp, dmax...))
+    end
+    # ---- mirror relation between the sites -m and m: M̄_{-m} = R_y(-4 m θ_SO) M̄_m
+    if a == -b
+        Rm = Ry(-4b * asin(γso))
+        res = maximum(maximum(abs.(traj[k, 2:4] .- Rm * traj[k, 5:7])) for k in axes(traj, 1))
+        push!(diaglines, @sprintf("mirror relation M_{-m} = R_y(-4 m θ_SO) M_m: max residual = %.2e", res))
+    end
     foreach(l -> println("  ", l), diaglines)
 
     # ---- salida (con --save-last N solo los ultimos N periodos)
     hdr = "t,M1_x,M1_y,M1_z,M2_x,M2_y,M2_z,M3_x,M3_y,M3_z"
+    lr(vD, v1, v2) = layout == "FDF" ? vcat(v1, vD, v2) : vcat(vD, v1, v2)   # moments from left to right
     keep = isempty(opt["--save-last"]) ? collect(axes(traj, 1)) :
            findall(≥(traj[end, 1] - parse(Float64, opt["--save-last"]) * T - 1e-9), traj[:, 1])
     open(f_lab, "w") do io
         println(io, hdr)
         for k in keep
             t = traj[k, 1]; R = Ry(Ω * (t - t_on))
-            v = vcat(R * MbD, R * traj[k, 2:4], R * traj[k, 5:7])
+            v = lr(R * MbD, R * traj[k, 2:4], R * traj[k, 5:7])
             println(io, join([@sprintf("%.10g", t); [@sprintf("%.15e", x) for x in v]], ','))
         end
     end
     open(f_rot, "w") do io
         println(io, hdr)
         for k in keep
-            v = vcat(MbD, traj[k, 2:7])
+            v = lr(MbD, traj[k, 2:4], traj[k, 5:7])
             println(io, join([@sprintf("%.10g", traj[k, 1]); [@sprintf("%.15e", x) for x in v]], ','))
         end
     end
     open(joinpath(outdir, "params_llg.txt"), "w") do io
         println(io, "LLG efectiva de dos momentos (Floquet, marco rotante), RK4")
         println(io, "tag = ", tag, "   sitios del analitico: F1 = ", a, ", F2 = ", b)
+        println(io, "layout = ", layout, "   columns M1, M2, M3 = ", layout == "FDF" ? "F1, D, F2" : "D, F1, F2")
         @printf(io, "J_sd = %.15g   Omega = %.15g   theta = %.15g rad (%.6g deg)   gammaSO = %.15g\n",
                 Jsd, Ω, θ, rad2deg(θ), γso)
         println(io, "tdnegf = ", tdir)
