@@ -28,7 +28,7 @@ no el driver); luego rampa del cono (t_rise) y 15 periodos de driver:
 t_final = t_on + 15 T. Con Ω = 0.005 es lo mismo que antes (t_on = 5T, t_final = 20T).
 Variables de entorno: GSO, JSD, THETA (grados), OMEGA y NPER (periodos de driver
 despues de t_on, defecto 15). KANIS = K de la anisotropia H_K = -K Σ_F (M^z)^2, activa
-desde t = 0 (solo con run_aniso.jl; run_config exige KANIS = 0).
+desde t = 0 (solo con run_aniso.jl; run_config exige KANIS = 0). KAXIS = anisotropy axis, z (default) or y.
 
 Salida: <outroot>/<disposicion>/<separacion>/<param_tag>/, p. ej.
     y_precession/output/DFF/F3-6/gso0p1_jsd0p2_th10deg_Om0p005_buf4_adyn0p0/
@@ -72,6 +72,8 @@ const kT            = 0.0
 # con la energia de Sunny que la anisotropia efectiva sea K.
 const K_an        = parse(Float64, get(ENV, "KANIS", "0"))
 const K_SUNNY_FAC = 2.0
+const K_AXIS      = Symbol(get(ENV, "KAXIS", "z"))         # anisotropy axis: z (default) or y
+K_AXIS in (:z, :y) || error("KAXIS = $K_AXIS: use z or y")
 
 # driving
 const PREC_SIGN = +1.0
@@ -177,18 +179,19 @@ function init_spins(c::Cfg)
     sys = System(cryst, moments, :dipole; dims = (nspins(c), 1, 1))
     if K_an != 0
         # actua sobre todos los LMMs; el driver no la siente porque force_driven! fija su dipolo
-        set_onsite_coupling!(sys, S -> -(K_SUNNY_FAC * K_an) * S[3]^2, 1)
-        # chequeo: E(x̂) - E(ẑ) por espin = K efectiva (sin campos todavia)
-        for m in 1:nspins(c); sys.dipoles[m, 1, 1, 1] = Sunny.SVector(0.0, 0.0, 1.0); end
-        Ez = Sunny.energy(sys)
+        set_onsite_coupling!(sys, S -> -(K_SUNNY_FAC * K_an) * S[K_AXIS === :y ? 2 : 3]^2, 1)
+        # chequeo: E(x̂) - E(û) por espin, û = eje KAXIS, = K efectiva (sin campos todavia)
+        u = axis_vec(K_AXIS)
+        for m in 1:nspins(c); sys.dipoles[m, 1, 1, 1] = Sunny.SVector(u[1], u[2], u[3]); end
+        Eu = Sunny.energy(sys)
         for m in 1:nspins(c); sys.dipoles[m, 1, 1, 1] = Sunny.SVector(1.0, 0.0, 0.0); end
         Ex = Sunny.energy(sys)
-        K_ef = (Ex - Ez) / nspins(c)
+        K_ef = (Ex - Eu) / nspins(c)
         abs(K_ef - K_an) ≤ 1e-9 * abs(K_an) ||
             error(@sprintf("anisotropia: K efectiva de Sunny = %.6e, se pidio K = %.6e (factor %.4f); revisar K_SUNNY_FAC",
                            K_ef, K_an, K_ef / K_an))
-        @printf("anisotropia: K = %.3e (a Sunny se le pasa %.1f K); chequeo de energia: K efectiva = %.6e\n",
-                K_an, K_SUNNY_FAC, K_ef)
+        @printf("anisotropia: eje %s, K = %.3e (a Sunny se le pasa %.1f K); chequeo de energia: K efectiva = %.6e\n",
+                K_AXIS, K_an, K_SUNNY_FAC, K_ef)
     end
     e = axis_vec(c.axis)
     for m in 1:nspins(c)

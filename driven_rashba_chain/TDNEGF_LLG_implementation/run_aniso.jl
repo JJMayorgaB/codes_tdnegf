@@ -13,7 +13,7 @@ Convergencia: estrobo M_i(t_on + n T) de los F; se considera estacionario cuando
 max_i |M_i(t_n) - M_i(t_{n-1})| < TOL_CONV en los ultimos N_CONV periodos. Al cumplirse se
 corre un tramo mas (ventana estacionaria larga para la PSD) y se para; tope MAX_PER periodos.
 
-Salida:  <eje>_precession/anisotropy_output/<disposicion>/<separacion>/<param_tag>/K_<K>/
+Salida:  <eje>_precession/<KAXIS>_anisotropy_output/<disposicion>/<separacion>/<param_tag>/K_<K>/
     seg01/, seg02/, ...  fields.jld2 (en la malla de salida, Δt_out) y checkpoint.jld2 por tramo
     spins_t.csv, sites_rho_t.csv, lead_currents_t.csv, bond_rho_t.csv, bond_H.csv  (todos los tramos)
     params.txt, geometry.csv, strobe.csv, estado.txt
@@ -22,7 +22,7 @@ dice convergido o tope, no se hace nada. FRESH=1 borra la carpeta y empieza de c
 
 Uso (desde TDNEGF_LLG_implementation):
     KANIS=5e-3 GSO=0.1 JSD=0.2 THETA=10 OMEGA=0.005 OPENBLAS_NUM_THREADS=8 julia run_aniso.jl y 1,2
-Variables: KANIS, GSO, JSD, THETA, OMEGA, SEG_PER (30), MAX_PER (150), TOL_CONV (1e-3),
+Variables: KANIS, KAXIS (z; anisotropy axis, z or y), GSO, JSD, THETA, OMEGA, SEG_PER (30), MAX_PER (150), TOL_CONV (1e-3),
            N_CONV (5), FRESH (0).
 =#
 include(joinpath(@__DIR__, "common.jl"))
@@ -261,7 +261,7 @@ function params_extra(r::AnisoRun, estado::AbstractString)
     d = strobe_diffs(r)
     dl = isempty(d) ? "-" : join([@sprintf("%.2e", x) for x in d[max(1, end-N_CONV+1):end]], " ")
     return ["",
-            "K = $(K_an)   (anisotropia H_K = -K Σ (M^z)^2 de los LMMs, activa desde t = 0; a Sunny se le pasa $(K_SUNNY_FAC) K)",
+            "K = $(K_an)   (anisotropia H_K = -K Σ (M^$(K_AXIS))^2 de los LMMs, activa desde t = 0; a Sunny se le pasa $(K_SUNNY_FAC) K)",
             "corrida por tramos: SEG_PER = $(SEG_PER) periodos   MAX_PER = $(MAX_PER)   tramos hechos: $(length(segdirs(r.c.outdir)))",
             "convergencia: estrobo M_i(t_on + n T); estacionario si max_i |ΔM| < TOL_CONV = $(TOL_CONV) en los ultimos N_CONV = $(N_CONV) periodos",
             "estado: $estado   ultimos |ΔM| del estrobo: $dl"]
@@ -353,4 +353,4 @@ end
 
 length(ARGS) == 2 || error("uso: KANIS=<K> julia run_aniso.jl <eje: y|z> <FPOS, p. ej. 1,2>")
 const AXIS = Symbol(ARGS[1])
-run_aniso(parse_fpos(ARGS[2]), AXIS; outroot = joinpath(@__DIR__, "$(AXIS)_precession", "anisotropy_output"))
+run_aniso(parse_fpos(ARGS[2]), AXIS; outroot = joinpath(@__DIR__, "$(AXIS)_precession", "$(K_AXIS)_anisotropy_output"))

@@ -3,9 +3,9 @@
 plot_aniso_cmp.py -- TDNEGF+LLG con anisotropia H_K = -K Σ (M^z)^2 frente a la eLLG, en el estado
 estacionario.
 
-    TDNEGF+LLG: TDNEGF_LLG_implementation/y_precession/anisotropy_output/DFF/F<a>-<b>/<param_tag>/K_<K>/
+    TDNEGF+LLG: TDNEGF_LLG_implementation/y_precession/<Kaxis>_anisotropy_output/DFF/F<a>-<b>/<param_tag>/K_<K>/
                 (run_aniso.jl, K activa desde t = 0)
-    eLLG:       ../y_precession/anisotropy_output/DFF/F<a>-<b>/<tag>/K_<K>/  (llg_two_moments.jl --K ... --tdnegf <esa corrida>,
+    eLLG:       ../y_precession/<Kaxis>_anisotropy_output/DFF/F<a>-<b>/<tag>/K_<K>/  (llg_two_moments.jl --K ... --tdnegf <esa corrida>,
                 estado inicial = el de TDNEGF en t_on + t_rise)
 
 Figura 2x2 (mismo estilo que M1_current_bond_1-2_cmp de plot_bond_current_llg.py), columna
@@ -16,10 +16,10 @@ izquierda en el tiempo y derecha en frecuencia:
         dos simulaciones (misma definicion que psd_setup.py, ventana de Hann), escala log desde --ymin,
         ticks en 10^{-2n}
 TDNEGF+LLG en circulos abiertos, eLLG en linea continua. K solo va en el nombre del archivo:
-    ../y_precession/anisotropy_output/DFF/F<a>-<b>/<tag>/K_<K>/figures/M_psd_<a>-<b>_cmp_K_<K>.{jpg,svg,pdf}
+    ../y_precession/<Kaxis>_anisotropy_output/DFF/F<a>-<b>/<tag>/K_<K>/figures/M_psd_<a>-<b>_cmp_K_<K>.{jpg,svg,pdf}
 
 Uso (desde LLG_equation):
-    python plot_aniso_cmp.py --tag gso0p1_jsd0p2_th10deg_Om0p005 --sites 1,2 --K 5e-3
+    python plot_aniso_cmp.py --tag gso0p1_jsd0p2_th10deg_Om0p005 --sites 1,2 --K 5e-3 [--Kaxis y]
 """
 
 import argparse
@@ -41,7 +41,7 @@ sys.path.insert(0, HERE)
 from plot_llg_two_moments import COMP, TLAB, WLAB, SPIN_COLORS, _fmt_axes, _sci_yaxis, psd   # noqa: E402
 from plot_bond_current_llg import FF                                             # noqa: E402
 
-TD_ANISO_ROOT = os.path.join(HERE, '..', '..', 'TDNEGF_LLG_implementation', 'y_precession', 'anisotropy_output', 'DFF')
+TD_ROOT = os.path.join(HERE, '..', '..', 'TDNEGF_LLG_implementation', 'y_precession')
 N_MARK_T = 30          # circulos por curva en los paneles de tiempo
 
 
@@ -55,7 +55,7 @@ def klabel(K):
     return ('+' if K > 0 else '-') + ms + 'e' + str(e)
 
 
-def leer_llg(llgdir, tag, a, b, lab, con_td=True):
+def leer_llg(llgdir, tag, a, b, lab, kaxis, con_td=True):
     txt = open(os.path.join(llgdir, 'params_llg.txt'), encoding='utf-8').read()
     num = lambda k: float(re.search(r'(?<![\w])' + k + r'\s*=\s*([-+0-9.eE]+)', txt).group(1))
     td = re.search(r'tdnegf = (.*)', txt).group(1).strip()
@@ -64,7 +64,7 @@ def leer_llg(llgdir, tag, a, b, lab, con_td=True):
                          'relanzala con run_llg_aniso.sh (TD_ANISO=1)')
     if not os.path.isdir(td):
         # ruta del cluster: la misma carpeta en esta maquina
-        td = os.path.join(TD_ANISO_ROOT, f'F{a}-{b}', tag + '_buf4_adyn0p0', f'K_{lab}')
+        td = os.path.join(TD_ROOT, f'{kaxis}_anisotropy_output', 'DFF', f'F{a}-{b}', tag + '_buf4_adyn0p0', f'K_{lab}')
     return dict(Omega=num('Omega'), K=num('K'), tdnegf=os.path.normpath(td))
 
 
@@ -110,6 +110,7 @@ def main():
     ap.add_argument('--tag', default='gso0p1_jsd0p2_th10deg_Om0p005')
     ap.add_argument('--sites', default='1,2')
     ap.add_argument('--K', required=True, type=float)
+    ap.add_argument('--Kaxis', choices=['z', 'y'], default='z', help='anisotropy axis')
     ap.add_argument('--last', type=float, default=5.0, help='periodos de los paneles de tiempo')
     ap.add_argument('--psd-periods', type=float, default=30.0, help='periodos finales para la PSD')
     ap.add_argument('--wmax', type=float, default=5.0, help='omega/Omega maximo de la FFT power (armonicos 1..4 visibles)')
@@ -128,9 +129,9 @@ def main():
     formats = [f.strip() for f in args.formats.split(',') if f.strip()]
     a, b = (int(s) for s in args.sites.split(','))
     lab = klabel(args.K)
-    llgdir = os.path.join(HERE, '..', 'y_precession', 'anisotropy_output', 'DFF', f'F{a}-{b}', args.tag, f'K_{lab}')
+    llgdir = os.path.join(HERE, '..', 'y_precession', f'{args.Kaxis}_anisotropy_output', 'DFF', f'F{a}-{b}', args.tag, f'K_{lab}')
     con_td = not args.no_td
-    p = leer_llg(llgdir, args.tag, a, b, lab, con_td)
+    p = leer_llg(llgdir, args.tag, a, b, lab, args.Kaxis, con_td)
     td = p['tdnegf']
     if not math.isclose(p['K'], args.K, rel_tol=1e-9):
         raise SystemExit(f'{llgdir}: K de la eLLG = {p["K"]}, se pidio {args.K}')

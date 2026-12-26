@@ -1,6 +1,6 @@
 Manifest.toml
 output/
-anisotropy_output/
+*anisotropy_output/
 kernels/
 animations/
 .vscode/

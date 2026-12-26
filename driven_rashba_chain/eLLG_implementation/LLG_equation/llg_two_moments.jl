@@ -23,6 +23,7 @@ Anisotropia uniaxial en z de los F (opcional, --K), H_K = -K Σ_{j∈F} (M_j^z)^
 (K > 0: eje facil z; K < 0: plano facil xy). Campo efectivo 2K M_j^z ẑ; en el marco rotante
 (M_j = R_y(Ωt) M̄_j, t = t_lab - t_on) es 2K (ē·M̄_j) ē con ē(t) = R_y(-Ωt) ẑ = (-sin Ωt, 0, cos Ωt):
 la LLG deja de ser autonoma. Como ẑ ⊥ ŷ (eje del Rashba), con K ≠ 0 el SOC deja de ser gauge.
+With --Kaxis y the axis is ŷ: H_K = -K Σ (M_j^y)^2 and ē(t) = R_y(-Ωt) ŷ = ŷ.
 La anisotropia es clasica: no cambia el kernel (𝒜̄, 𝒟̄, s̄).
 
 Duracion: por defecto 100 periodos desde t0 (--periods N o --tfinal T), independiente
@@ -40,7 +41,7 @@ Entradas (sitios a, b del analitico; el indice 1 de la LLG es a y el 2 es b):
         spins_t.csv -> condicion inicial en t0 = primera muestra con t ≥ t_on + t_rise
 
 Salidas en ../y_precession/output/DFF/F<a>-<b>/<tag>[_ic<etiqueta>]/; con --K ≠ 0 o --aniso-out en
-../y_precession/anisotropy_output/DFF/F<a>-<b>/<tag>/K_<±me±n>[_ic<etiqueta>]/ (p. ej. K_-1e-3, K_+5e-2, K_0):
+../y_precession/<Kaxis>_anisotropy_output/DFF/F<a>-<b>/<tag>/K_<±me±n>[_ic<etiqueta>]/ (p. ej. K_-1e-3, K_+5e-2, K_0):
     spins_t_llg.csv    t, M1_x..M3_z: M1 = D (analitico), M2 = F1, M3 = F2 en el laboratorio
                        (mismo formato que spins_t.csv de TDNEGF)
     spins_rot_llg.csv  lo mismo en el marco rotante (M̄)
@@ -54,8 +55,9 @@ Uso:
         [--periods 100 | --tfinal T]         # duracion desde t0 (defecto 100 periodos)
         [--dt 1.0] [--dtout 2.0] [--diag-window 4] [--outdir RUTA] [--overwrite]
         [--K 0.0]                            # anisotropia -K Σ (M^z)^2 de los F; con K ≠ 0 (o con --aniso-out)
-                                             # la salida va a ../y_precession/anisotropy_output/DFF/F<a>-<b>/<tag>/K_<±me±n>/
+                                             # la salida va a ../y_precession/<Kaxis>_anisotropy_output/DFF/F<a>-<b>/<tag>/K_<±me±n>/
                                              # (p. ej. K_-1e-3, K_+5e-2, K_0)
+        [--Kaxis z|y]                        # anisotropy axis (default z)
         [--save-last N]                      # escribe solo los ultimos N periodos en los CSV
         [--cutoff-coef] [--cutoff-value 1e-4]  # o CUTOFF_COEF=true: anula los coeficientes de
                                              # intercambio, damping y s̄ con |valor| < cutoff
@@ -168,6 +170,7 @@ struct Model
     D::Matrix{Matrix{Float64}}          # D[i,j] = 𝒟̄_ij (3x3)
     s::Vector{Vector{Float64}}          # s̄_i
     K::Float64                          # anisotropia -K Σ (M^z)^2 (laboratorio)
+    u::Vector{Float64}                  # anisotropy axis û (laboratory)
     t_on::Float64                       # fase cero del driver: t de Floquet = t - t_on
 end
 
@@ -177,11 +180,11 @@ function rhs(m::Model, M::Vector{Float64}, t::Float64)
     L = Matrix{Float64}(I, 6, 6)
     r = zeros(6)
     φ = m.Ω * (t - m.t_on)
-    ē = [-sin(φ), 0.0, cos(φ)]                                   # R_y(-Ωt) ẑ en el marco rotante
+    ē = Ry(-φ) * m.u                                             # R_y(-Ωt) û en el marco rotante
     for i in 1:2
         Bi = m.s[i] + (m.Ω / m.Jsd) * YHAT
         if m.K != 0.0
-            Bi += (2m.K / m.Jsd) * dot(ē, Mv[i]) * ē               # anisotropia -K (M^z)^2
+            Bi += (2m.K / m.Jsd) * dot(ē, Mv[i]) * ē               # anisotropia -K (û·M)^2
         end
         for j in 1:2
             Bi += m.A[i, j] * Mv[j] + m.Ω * (m.D[i, j] * cross(YHAT, Mv[j]))
@@ -226,7 +229,7 @@ end
 function main(args = ARGS)
     opt = Dict("--tag" => "", "--sites" => "", "--tdnegf" => "", "--ic" => "", "--t0" => "",
                "--tfinal" => "", "--periods" => "100", "--ton" => "", "--dt" => "1.0", "--dtout" => "2.0",
-               "--diag-window" => "4", "--outdir" => "", "--cutoff-value" => "1e-4", "--K" => "0.0",
+               "--diag-window" => "4", "--outdir" => "", "--cutoff-value" => "1e-4", "--K" => "0.0", "--Kaxis" => "z",
                "--save-last" => "")
     overwrite = false
     aniso_out = false
@@ -282,6 +285,9 @@ function main(args = ARGS)
     A = [tensor3(el, sites[p], sites[q], NAMES_A) for p in 1:2, q in 1:2]
     D = [tensor3(el, sites[p], sites[q], NAMES_D) for p in 1:2, q in 1:2]
     K = parse(Float64, opt["--K"])
+    Kaxis = opt["--Kaxis"]
+    Kaxis in ("z", "y") || error("--Kaxis: use z or y")
+    u = Kaxis == "y" ? YHAT : [0.0, 0.0, 1.0]
     T = 2π / Ω
 
     # ---- TDNEGF
@@ -304,6 +310,10 @@ function main(args = ARGS)
         # (las de output/ no tienen K: son las de K = 0 que se usan como estado inicial del barrido)
         haskey(tp, "K") && (abs(tp["K"] - K) ≤ 1e-12 * max(1.0, abs(K)) ||
                             error("K distinto en TDNEGF ($(tp["K"])) y en la eLLG ($K)"))
+        # same anisotropy axis in both simulations (the axis is written in params.txt as (M^z)^2 or (M^y)^2)
+        axm = match(r"H_K = -K Σ \(M\^(\w)\)\^2", read(joinpath(tdir, "params.txt"), String))
+        (axm === nothing || axm.captures[1] == Kaxis) ||
+            error("anisotropy axis differs: $(axm.captures[1]) in TDNEGF and $Kaxis in the eLLG")
         t_on = tp["t_relax"]                                   # t_on = t_relax en params.txt
         dtout = get(tp, "Δt_out", dtout)
         geo = readdlm(joinpath(tdir, "geometry.csv"), ',', String; skipstart = 1)
@@ -335,13 +345,13 @@ function main(args = ARGS)
         [parse_vec(v[1]), parse_vec(v[2])]
     end
 
-    model = Model(Jsd, Ω, θ, A, D, s, K, t_on)
+    model = Model(Jsd, Ω, θ, A, D, s, K, u, t_on)
     outdir = if !isempty(opt["--outdir"])
         opt["--outdir"]
     elseif K == 0.0 && !aniso_out
         joinpath(OUTROOT, "output", "DFF", "F$a-$b", tag * ic_label(ic))
-    else                                                          # anisotropy_output/DFF/F<a>-<b>/<tag>/K_±me±n
-        joinpath(OUTROOT, "anisotropy_output", "DFF", "F$a-$b", tag, "K_" * klabel(K) * ic_label(ic))
+    else                                                          # <Kaxis>_anisotropy_output/DFF/F<a>-<b>/<tag>/K_±me±n
+        joinpath(OUTROOT, Kaxis * "_anisotropy_output", "DFF", "F$a-$b", tag, "K_" * klabel(K) * ic_label(ic))
     end
     f_lab = joinpath(outdir, "spins_t_llg.csv"); f_rot = joinpath(outdir, "spins_rot_llg.csv")
     if isfile(f_lab) && !overwrite
@@ -430,7 +440,7 @@ function main(args = ARGS)
         @printf(io, "dt = %.15g   dtout = %.15g   ic = %s\n", h, dtout, ic)
         println(io, "CSV: ", isempty(opt["--save-last"]) ? "toda la evolucion" :
                 "solo los ultimos " * opt["--save-last"] * " periodos (la integracion y los diagnosticos usan toda la evolucion)")
-        @printf(io, "K = %.15g   (anisotropia H_K = -K Σ (M^z)^2 de los F en el laboratorio; K > 0 eje facil z, K < 0 plano facil xy)\n", K)
+        @printf(io, "K = %.15g   (anisotropia H_K = -K Σ (M^%s)^2 de los F en el laboratorio; K > 0 eje facil %s, K < 0 plano facil perpendicular)\n", K, Kaxis, Kaxis)
         @printf(io, "Mbar1(t0) = %s\nMbar2(t0) = %s\n", string(Mb0[1]), string(Mb0[2]))
         @printf(io, "sbar1 = %s\nsbar2 = %s\n", string(s[1]), string(s[2]))
         for p in 1:2, q in 1:2

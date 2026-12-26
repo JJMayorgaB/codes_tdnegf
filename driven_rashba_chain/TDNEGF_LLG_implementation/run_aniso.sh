@@ -5,20 +5,22 @@
 #   K ∈ {+5e-3, -5e-3, +1e-2, -1e-2}
 # = 8 corridas a la vez, por tramos de 30 periodos hasta converger (+1 tramo) o 150 periodos.
 #
-# Salida:  y_precession/anisotropy_output/DFF/F1-2/<param_tag>/K_<K>/
-# Logs:    y_precession/anisotropy_output/logs/DFF/F1-2/<param_tag>/K_<K>.log
+# Salida:  y_precession/<KAXIS>_anisotropy_output/DFF/F1-2/<param_tag>/K_<K>/
+# Logs:    y_precession/<KAXIS>_anisotropy_output/logs/DFF/F1-2/<param_tag>/K_<K>.log
 # Una corrida interrumpida se retoma sola desde su ultimo checkpoint al volver a lanzar.
 #
 # Uso (en tmux, desde TDNEGF_LLG_implementation):
 #   bash run_aniso.sh
 #   BLAS=8 KS_LIST="5e-3 -5e-3" bash run_aniso.sh
+#   KAXIS=y bash run_aniso.sh            # anisotropy axis: z (default) or y
 set -u
 cd "$(dirname "$0")"
 
 BLAS=${BLAS:-8}
 JULIA=${JULIA:-julia}
 AX=y
-OUT=${AX}_precession/anisotropy_output
+export KAXIS=${KAXIS:-z}
+OUT=${AX}_precession/${KAXIS}_anisotropy_output
 
 #      GSO  JSD  THETA OMEGA
 SETS=("0.1  0.2  10    0.005"
