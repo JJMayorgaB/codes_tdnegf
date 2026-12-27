@@ -165,7 +165,7 @@ def main():
         mF = [int(geo.loc[geo.site == sD + d, 'm'].iloc[0]) for d in (a, b)]     # columnas de F1, F2 en TDNEGF
         D = pd.read_csv(os.path.join(td, 'spins_t.csv')).sort_values('t')
         tD = D['t'].max()
-        shift = round((tL - tD) / T) * T                                         # entero de periodos
+        shift = np.floor((tL - tD) / T + 0.01) * T       # whole number of periods (same phase of the driver), rounded down: the window never goes past the end of the eLLG
     else:
         # sin TDNEGF: la ventana es el final de la eLLG
         print('  --no-td: solo la eLLG (figura de prueba)')

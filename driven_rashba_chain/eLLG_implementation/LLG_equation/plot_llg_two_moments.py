@@ -171,7 +171,7 @@ def fig_cmp(llgdir, p, td, D, last, formats):
     tL = L['t'].max()
     if D is not None:
         tD = D['t'].max()
-        shift = round((tL - tD) / T) * T                 # entero de periodos: misma fase del driver
+        shift = np.floor((tL - tD) / T + 0.01) * T       # whole number of periods (same phase of the driver), rounded down: the window never goes past the end of the eLLG
         t_ini = tD - last * T                            # el eje de tiempo empieza en 0 en la ventana
         Dw = D[D['t'] >= t_ini]
         Lw = L[(L['t'] >= t_ini + shift) & (L['t'] <= tD + shift)]
