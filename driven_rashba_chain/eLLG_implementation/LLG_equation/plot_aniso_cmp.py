@@ -20,11 +20,13 @@ TDNEGF+LLG en circulos abiertos, eLLG en linea continua. K solo va en el nombre 
 
 Without --K: the runs without anisotropy, y_precession/output/ in both implementations (run_steady.jl or
 run_config.jl, and llg_two_moments.jl), figure ../y_precession/output/<layout>/<sep>/<tag>/figures/M_psd_<a>-<b>_cmp.jpg.
+--axis z: runs of the z driver, z_precession instead of y_precession in all the paths.
 FDF (--sites=-1,1): folder FDF/Fm1-1 and file M_psd_m1-1_cmp...  Only jpg by default (--formats jpg,svg,pdf).
 
 Uso (desde LLG_equation):
     python plot_aniso_cmp.py --tag gso0p1_jsd0p2_th10deg_Om0p005 --sites 1,2 --K 5e-3 [--Kaxis y]
     python plot_aniso_cmp.py --tag gso0p1_jsd0p2_th10deg_Om0p005 --sites=-1,1        # K = 0, FDF
+    python plot_aniso_cmp.py --tag gso0p1_jsd0p2_th10deg_Om0p005 --sites=-1,1 --axis z   # z driver
 """
 
 import argparse
@@ -46,7 +48,7 @@ sys.path.insert(0, HERE)
 from plot_llg_two_moments import COMP, TLAB, WLAB, SPIN_COLORS, _fmt_axes, _sci_yaxis, psd, carpeta, hueco_curvas, _picos   # noqa: E402
 from plot_bond_current_llg import FF                                             # noqa: E402
 
-TD_ROOT = os.path.join(HERE, '..', '..', 'TDNEGF_LLG_implementation', 'y_precession')
+TD_ROOT = os.path.join(HERE, '..', '..', 'TDNEGF_LLG_implementation')
 N_MARK_T = 30          # circulos por curva en los paneles de tiempo
 
 
@@ -60,7 +62,7 @@ def klabel(K):
     return ('+' if K > 0 else '-') + ms + 'e' + str(e)
 
 
-def leer_llg(llgdir, tag, a, b, lab, kaxis, con_td=True):
+def leer_llg(llgdir, tag, a, b, lab, kaxis, con_td=True, axis='y'):
     txt = open(os.path.join(llgdir, 'params_llg.txt'), encoding='utf-8').read()
     num = lambda k: float(re.search(r'(?<![\w])' + k + r'\s*=\s*([-+0-9.eE]+)', txt).group(1))
     td = re.search(r'tdnegf = (.*)', txt).group(1).strip()
@@ -70,8 +72,8 @@ def leer_llg(llgdir, tag, a, b, lab, kaxis, con_td=True):
     if not os.path.isdir(td):
         # ruta del cluster: la misma carpeta en esta maquina
         rel = os.path.join(carpeta(a, b), tag + '_buf4_adyn0p0')
-        td = (os.path.join(TD_ROOT, 'output', rel) if lab is None else
-              os.path.join(TD_ROOT, f'{kaxis}_anisotropy_output', rel, f'K_{lab}'))
+        td = (os.path.join(TD_ROOT, f'{axis}_precession', 'output', rel) if lab is None else
+              os.path.join(TD_ROOT, f'{axis}_precession', f'{kaxis}_anisotropy_output', rel, f'K_{lab}'))
     # the K = 0 runs before December 2026 do not write K
     K = 0.0 if lab is None and not re.search(r'(?<![\w])K\s*=', txt) else num('K')
     return dict(Omega=num('Omega'), K=K, tdnegf=os.path.normpath(td))
@@ -109,6 +111,7 @@ def main():
     ap.add_argument('--sites', default='1,2')
     ap.add_argument('--K', type=float, default=None, help='anisotropy K; without it, the runs of y_precession/output (K = 0)')
     ap.add_argument('--Kaxis', choices=['z', 'y'], default='z', help='anisotropy axis')
+    ap.add_argument('--axis', choices=['y', 'z'], default='y', help='precession axis of the driver')
     ap.add_argument('--last', type=float, default=5.0, help='periodos de los paneles de tiempo')
     ap.add_argument('--psd-periods', type=float, default=30.0, help='periodos finales para la PSD')
     ap.add_argument('--wmax', type=float, default=5.0, help='omega/Omega maximo de la FFT power (armonicos 1..4 visibles)')
@@ -128,13 +131,13 @@ def main():
     a, b = (int(s) for s in args.sites.split(','))
     if args.K is None:                     # runs without anisotropy
         args.K, lab = 0.0, None
-        llgdir = os.path.join(HERE, '..', 'y_precession', 'output', carpeta(a, b), args.tag)
+        llgdir = os.path.join(HERE, '..', f'{args.axis}_precession', 'output', carpeta(a, b), args.tag)
     else:
         lab = klabel(args.K)
-        llgdir = os.path.join(HERE, '..', 'y_precession', f'{args.Kaxis}_anisotropy_output', carpeta(a, b), args.tag, f'K_{lab}')
+        llgdir = os.path.join(HERE, '..', f'{args.axis}_precession', f'{args.Kaxis}_anisotropy_output', carpeta(a, b), args.tag, f'K_{lab}')
     mL = (1, 3) if a < 0 else (2, 3)       # columns of F1, F2 in spins_t_llg.csv (F, D, F in FDF)
     con_td = not args.no_td
-    p = leer_llg(llgdir, args.tag, a, b, lab, args.Kaxis, con_td)
+    p = leer_llg(llgdir, args.tag, a, b, lab, args.Kaxis, con_td, args.axis)
     td = p['tdnegf']
     if not math.isclose(p['K'], args.K, rel_tol=1e-9):
         raise SystemExit(f'{llgdir}: K de la eLLG = {p["K"]}, se pidio {args.K}')

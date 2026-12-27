@@ -5,6 +5,7 @@ comparada con TDNEGF. Se compara el ESTADO FINAL de cada simulacion (cada una al
 propia evolucion), no ventanas de tiempo iguales.
 
 Figuras en ../y_precession/output/DFF/F<a>-<b>/<tag>/figures/ (o en --llgdir/figures), only jpg by default.
+--axis z: runs of the z driver, z_precession instead of y_precession (same figures).
 FDF (--sites=-1,1): folder FDF/Fm1-1, and the panels go from left to right, F, D, F:
     spins_t_cmp         1x3 (D, F1, F2): M^alpha_m(t) en el laboratorio, ultimos --last periodos
                         de cada simulacion. TDNEGF en circulos abiertos (--td-style dashed: linea
@@ -15,7 +16,7 @@ FDF (--sites=-1,1): folder FDF/Fm1-1, and the panels go from left to right, F, D
                         cada simulacion (TDNEGF: one circle on each peak, LLG continua). Misma definicion que
                         psd_setup.py: P(w) = |Σ w_n x_n e^{iwt_n}|^2/(Σ w_n)^2 con ventana de Hann,
                         A cos(w0 t) -> pico (A/2)^2; en la escala lineal la componente y va en un
-                        eje derecho propio (verde).
+                        eje derecho propio (verde); with --axis z it is the z component (red).
     spins_rot_llg       1x3 (D, F1, F2): Mbar^alpha_m(t) en el marco rotante, toda la evolucion guardada
                         en spins_rot_llg.csv (with --save-last N, the last N periods). No se compara con TDNEGF.
 
@@ -23,6 +24,7 @@ Uso (desde LLG_equation):
     python plot_llg_two_moments.py --tag gso0p1_jsd0p2_th10deg_Om0p005 --sites 3,6
     python plot_llg_two_moments.py --tag <tag> --sites 3,6 --last 3 --psd-periods 20 --tdnegf none
     python plot_llg_two_moments.py --tag <tag> --sites=-1,1          # FDF
+    python plot_llg_two_moments.py --tag <tag> --sites=-1,1 --axis z # z driver
     python plot_llg_two_moments.py --llgdir ../y_precession/output/DFF/F3-6/<tag>_icpy
 """
 
@@ -49,7 +51,7 @@ from psd_setup import psd, _ylim, _unificar_y                         # noqa: E4
 COMP = (('x', SPIN_COLORS['sx']), ('y', SPIN_COLORS['sy']), ('z', SPIN_COLORS['sz']))
 TLAB = r'$\text{Time}\, (2\pi/\Omega)$'
 WLAB = r'$\omega/\Omega$'
-TDROOT = os.path.join(HERE, '..', '..', 'TDNEGF_LLG_implementation', 'y_precession', 'output')
+TDROOT = os.path.join(HERE, '..', '..', 'TDNEGF_LLG_implementation')
 LS_TD = dict(ls='--', lw=1.3)          # TDNEGF con --td-style dashed
 TD_STYLE = 'circles'                   # TDNEGF: circulos abiertos (defecto) o linea discontinua
 N_MARK_T = 70                          # circulos por curva en spins_t_cmp
@@ -79,11 +81,13 @@ def leer_params(llgdir):
     sit = re.search(r'F1 = (-?\d+), F2 = (-?\d+)', txt)
     tag = re.search(r'tag = (\S+)', txt).group(1)
     a, b = int(sit.group(1)), int(sit.group(2))
+    eje = re.search(r'precession axis = (\w)', txt)       # the runs before December 27, 2026 do not write it: y driver
+    eje = eje.group(1) if eje else 'y'
     if td != 'none' and not os.path.isdir(td):
         # la ruta guardada es la de la maquina donde se corrio (p. ej. el cluster): misma regla local
         rest = re.sub(r'^setup\d+_', '', tag)             # params_llg.txt viejos: tag = setup2_<tag>
-        td = os.path.join(TDROOT, carpeta(a, b), rest + '_buf4_adyn0p0')
-    return dict(Omega=num('Omega'), t_on=num('t_on'), tdnegf=td, a=a, b=b)
+        td = os.path.join(TDROOT, f'{eje}_precession', 'output', carpeta(a, b), rest + '_buf4_adyn0p0')
+    return dict(Omega=num('Omega'), t_on=num('t_on'), tdnegf=td, a=a, b=b, eje=eje)
 
 
 def titulos(p, td):
@@ -244,9 +248,10 @@ def td_picos(ax, om, Pw, col, piso):
         ax.plot(om, Pw, color=col, zorder=3, **LS_TD)
 
 
-def _panel(ax, curvas, escala, wmax):
-    """curvas: (omega, P, color, estilo). En la escala lineal la componente y va al eje derecho."""
-    cy = SPIN_COLORS['sy']
+def _panel(ax, curvas, escala, wmax, eje='y'):
+    """curvas: (omega, P, color, estilo). En la escala lineal la componente y va al eje derecho
+    (eje: the component along the precession axis of the driver, y or z)."""
+    cy = SPIN_COLORS['s' + eje]
     izq = [c for c in curvas if not (escala == 'lin' and c[2] == cy)]
     der = [c for c in curvas if escala == 'lin' and c[2] == cy]
     # smallest peak with a circle: the lower limit of the axis (log) or 0.5 % of its maximum (linear)
@@ -293,7 +298,7 @@ def fig_psd(llgdir, p, td, D, nper, wmax, pad, formats):
                 if PD is not None:
                     cur.append((*PD[f'M{ms[k]}_{a}'], col, 'TD'))
                 cur.append((*PL[f'M{k + 1}_{a}'], col, LS_LLG))
-            ders.append(_panel(ax, cur, esc, wmax))
+            ders.append(_panel(ax, cur, esc, wmax, p['eje']))
             _etiqueta(ax, tit[k])
             ax.set_xlabel(WLAB)
         axes[0].set_ylabel(r'PSD $M^{\alpha}_{\text{i}}$')
@@ -302,7 +307,7 @@ def fig_psd(llgdir, p, td, D, nper, wmax, pad, formats):
         if len(tw) > 1:
             _unificar_y(tw, mostrar=len(tw) - 1, lado='right')
         if ders[-1] is not None:
-            ders[-1].set_ylabel(r'PSD $M^{y}_{\text{i}}$', color=SPIN_COLORS['sy'])
+            ders[-1].set_ylabel(rf'PSD $M^{{{p["eje"]}}}_{{\text{{i}}}}$', color=SPIN_COLORS['s' + p['eje']])
         if esc == 'log':                                     # room above the peaks for the legend
             for ax in axes:
                 ax.set_ylim(top=ax.get_ylim()[1] * 1e3)
@@ -315,7 +320,8 @@ def main():
     ap = argparse.ArgumentParser(description='Figuras de llg_two_moments.jl (estado final frente a TDNEGF, PSD, marco rotante).')
     ap.add_argument('--tag', default='')
     ap.add_argument('--sites', default='', help='a,b (sitios del analitico de F1 y F2)')
-    ap.add_argument('--llgdir', default='', help='carpeta de la corrida (defecto ../y_precession/output/<DFF|FDF>/<sep>/<tag>)')
+    ap.add_argument('--axis', choices=['y', 'z'], default='y', help='precession axis of the driver')
+    ap.add_argument('--llgdir', default='', help='carpeta de la corrida (defecto ../<axis>_precession/output/<DFF|FDF>/<sep>/<tag>)')
     ap.add_argument('--tdnegf', default='', help='carpeta de TDNEGF o none (defecto: la de params_llg.txt)')
     ap.add_argument('--last', type=float, default=5.0, help='periodos finales en spins_t_cmp')
     ap.add_argument('--psd-periods', type=float, default=30.0, help='periodos finales para la PSD')
@@ -333,7 +339,7 @@ def main():
         if not (args.tag and args.sites):
             ap.error('usa --tag y --sites, o --llgdir')
         a, b = (int(s) for s in args.sites.split(','))
-        llgdir = os.path.join(HERE, '..', 'y_precession', 'output', carpeta(a, b), args.tag)
+        llgdir = os.path.join(HERE, '..', f'{args.axis}_precession', 'output', carpeta(a, b), args.tag)
     p = leer_params(llgdir)
     td = args.tdnegf or p['tdnegf']
     if td != 'none' and not os.path.isdir(td):

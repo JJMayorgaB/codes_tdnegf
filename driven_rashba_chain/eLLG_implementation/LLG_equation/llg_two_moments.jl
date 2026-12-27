@@ -10,6 +10,12 @@ F1, F2 en los sitios a < b del lead derecho, con el driver D en el sitio 0:
 y la trayectoria fisica M_i(t) = R_y(Ω (t - t_on)) M̄_i(t)  (t_on: fase cero del driver,
 la de common.jl). El driver en el marco rotante es fijo, M̄_D = (0, cos θ, sin θ).
 
+Precession axis (--axis, default y). For the z driver (K = 0) the same equation holds, with the
+same 𝒜̄, 𝒟̄, s̄ of the y driver, in a frame that depends on the site m (signed; m = 0 is D):
+    M_m(t) = O_m R_y(Ω (t - t_on)) M̄_m(t),   φ = 2 m θ_SO,
+    O_m = [sin φ cos φ, sin φ, cos²φ;  cos φ, 0, -sin φ;  -sin²φ, cos φ, -sin φ cos φ].
+Only the initial state (O_m^T M_m), the output and the comparison with TDNEGF use O_m.
+
 Signo: el de TDNEGF (Sunny) y el de Heisenberg para Ĥ_sd = -J_sd σ̂·M, es decir
 ∂_t M = +J_sd M × ⟨σ̂⟩ en el laboratorio; al pasar al marco rotante el termino
 cinematico da +(Ω/J_sd) ŷ dentro del corchete.
@@ -46,6 +52,8 @@ Entradas (sitios a, b del analitico; el indice 1 de la LLG es a y el 2 es b):
         params.txt  -> t_on, t_rise, Δt_out (y control de J_sd, Ω, θ, γ_SO)
         spins_t.csv -> condicion inicial en t0 = primera muestra con t ≥ t_on + t_rise
 
+With --axis z, z_precession instead of y_precession in all the paths; the kernels are the same.
+
 Salidas en ../y_precession/output/DFF/F<a>-<b>/<tag>[_ic<etiqueta>]/; con --K ≠ 0 o --aniso-out en
 ../y_precession/<Kaxis>_anisotropy_output/DFF/F<a>-<b>/<tag>/K_<±me±n>[_ic<etiqueta>]/ (p. ej. K_-1e-3, K_+5e-2, K_0):
     spins_t_llg.csv    t, M1_x..M3_z: M1 = D (analitico), M2 = F1, M3 = F2 en el laboratorio
@@ -54,11 +62,14 @@ Salidas en ../y_precession/output/DFF/F<a>-<b>/<tag>[_ic<etiqueta>]/; con --K �
     params_llg.txt     todo lo usado: parametros, elementos, s̄, condicion inicial, diagnosticos;
                        with TDNEGF, max|ΔM| at equal times in the last 5 common periods; with a = -b,
                        residual of the mirror relation M_{-m} = R_y(-4 m θ_SO) M_m (exact for K = 0
-                       and a mirror-symmetric initial state)
+                       and a mirror-symmetric initial state). With --axis z: the same relation for M̄,
+                       only in the last --diag-window periods, because the initial state of the z runs
+                       (all the moments along ẑ) does not have this symmetry when there is SOC
 In FDF the folders are FDF/Fm1-1 instead of DFF/F<a>-<b>.
 
 Uso:
     julia llg_two_moments.jl --tag gso0p1_jsd0p2_th10deg_Om0p005 --sites 3,6
+        [--axis y|z]                         # precession axis of the driver (default y); z only with K = 0
         [--tdnegf RUTA|none]                 # por defecto se deduce del tag y los sitios
         [--ic tdnegf|+y|-y|"x,y,z;x,y,z"]    # condicion inicial (defecto: tdnegf, o +y sin TDNEGF)
         [--t0 T] [--ton T]                   # sin TDNEGF: t0 = 0, t_on = 0
@@ -74,6 +85,8 @@ Uso:
                                              # (pares por partes S y A); la salida va a la misma carpeta
     Para todos los conjuntos y configuraciones DFF: bash run_llg_all.sh
     FDF: --sites -1,1; all the sets and FDF configurations: LAYOUT=FDF bash run_llg_all.sh
+    z driver: --axis z; all the sets: AXIS=z LAYOUT=FDF bash run_llg_all.sh
+    --ic +y, -y and "x,y,z;x,y,z" are given in the rotating frame, for both axes
 =#
 
 using LinearAlgebra
@@ -82,8 +95,8 @@ using DelimitedFiles
 
 const HERE   = @__DIR__
 const ANA    = joinpath(HERE, "..", "kernels")
-const OUTROOT = joinpath(HERE, "..", "y_precession")          # resultados de la eLLG, misma estructura que TDNEGF
-const TDROOT = joinpath(HERE, "..", "..", "TDNEGF_LLG_implementation", "y_precession", "output")
+outroot(axis) = joinpath(HERE, "..", axis * "_precession")    # resultados de la eLLG, misma estructura que TDNEGF
+tdroot(axis)  = joinpath(HERE, "..", "..", "TDNEGF_LLG_implementation", axis * "_precession", "output")
 const YHAT   = [0.0, 1.0, 0.0]
 
 const NAMES_A = ("J", "Γxx", "Γyy", "Γzz", "Γxz", "Γxy", "Γyz", "tx", "ty", "tz")
@@ -158,14 +171,15 @@ function read_sbar(path::AbstractString, m::Int)
 end
 
 "Pares 'clave = numero' de params.txt de TDNEGF."
-function read_tdnegf_params(path::AbstractString)
+function read_tdnegf_params(path::AbstractString, axis::AbstractString)
     txt = read(path, String)
     d = Dict{String,Float64}()
     for m in eachmatch(r"(\S+)\s*=\s*([-+]?[0-9]*\.?[0-9]+(?:[eE][-+]?[0-9]+)?)", txt)
         d[lstrip(m.captures[1], '(')] = parse(Float64, m.captures[2])
     end
     ax = match(r"eje de precesion\s*=\s*(\w)", txt)
-    (ax === nothing || ax.captures[1] == "y") || error("$path: la LLG es para precesion alrededor de y")
+    axt = ax === nothing ? "y" : ax.captures[1]
+    axt == axis || error("$path: precession axis $axt in TDNEGF and $axis in the eLLG (--axis)")
     get(d, "PREC_SIGN", 1.0) == 1.0 || error("$path: PREC_SIGN distinto de 1 no soportado")
     return d
 end
@@ -173,6 +187,11 @@ end
 # ---------------------------------------------------------------- geometria
 Ry(φ) = [cos(φ) 0.0 sin(φ); 0.0 1.0 0.0; -sin(φ) 0.0 cos(φ)]
 cx(v) = [0.0 -v[3] v[2]; v[3] 0.0 -v[1]; -v[2] v[1] 0.0]       # cx(v) w = v × w
+"O_m of the z driver, M_m = O_m R_y(Ωt) M̄_m, with φ = 2 m θ_SO (signed m)."
+function Omat(m::Int, θso::Float64)
+    sφ, cφ = sincos(2m * θso)
+    return [sφ*cφ sφ cφ^2; cφ 0.0 -sφ; -sφ^2 cφ -sφ*cφ]
+end
 
 # ---------------------------------------------------------------- modelo
 struct Model
@@ -244,7 +263,7 @@ function main(args = ARGS)
     opt = Dict("--tag" => "", "--sites" => "", "--tdnegf" => "", "--ic" => "", "--t0" => "",
                "--tfinal" => "", "--periods" => "100", "--ton" => "", "--dt" => "1.0", "--dtout" => "2.0",
                "--diag-window" => "4", "--outdir" => "", "--cutoff-value" => "1e-4", "--K" => "0.0", "--Kaxis" => "z",
-               "--save-last" => "")
+               "--save-last" => "", "--axis" => "y")
     overwrite = false
     aniso_out = false
     cutoff_coef = lowercase(get(ENV, "CUTOFF_COEF", "false")) in ("true", "1", "yes")
@@ -269,6 +288,8 @@ function main(args = ARGS)
     (1 ≤ a < b || a < 0 < b) || error("--sites: use 1 ≤ a < b (DFF) or a < 0 < b (FDF)")
     layout = a ≥ 1 ? "DFF" : "FDF"
     sep = seplabel(a, b)
+    axis = opt["--axis"]
+    axis in ("y", "z") || error("--axis: use y or z")
     slab = layout == "DFF" ? "sites1-10" : "sites-10-10"        # label of the kernel files
 
     # ---- analitico
@@ -304,13 +325,17 @@ function main(args = ARGS)
     K = parse(Float64, opt["--K"])
     Kaxis = opt["--Kaxis"]
     Kaxis in ("z", "y") || error("--Kaxis: use z or y")
+    (axis == "z" && (K != 0.0 || aniso_out)) && error("--axis z: only K = 0 is implemented")
     u = Kaxis == "y" ? YHAT : [0.0, 0.0, 1.0]
+    # R_y(Ωt) M̄ -> laboratory: O_m for the z driver, nothing for the y driver
+    O(m) = Omat(m, atan(γso, parse(Float64, meta["gamma"])))
+    tolab(m, R) = axis == "z" ? O(m) * R : R
     T = 2π / Ω
 
     # ---- TDNEGF
     tdir = opt["--tdnegf"]
     if isempty(tdir)
-        tdir = joinpath(TDROOT, layout, sep, tag * "_buf4_adyn0p0")
+        tdir = joinpath(tdroot(axis), layout, sep, tag * "_buf4_adyn0p0")
         isdir(tdir) || (tdir = "none")
     end
     has_td = tdir != "none"
@@ -319,7 +344,7 @@ function main(args = ARGS)
 
     dtout = parse(Float64, opt["--dtout"])
     if has_td
-        tp = read_tdnegf_params(joinpath(tdir, "params.txt"))
+        tp = read_tdnegf_params(joinpath(tdir, "params.txt"), axis)
         for (k, v, w) in (("j_sd", tp["j_sd"], Jsd), ("Ω", tp["Ω"], Ω), ("θ_max", deg2rad(tp["θ_max"]), θ), ("γso", tp["γso"], γso))
             abs(v - w) ≤ 1e-9 * max(1.0, abs(w)) || error("parametro $k distinto en TDNEGF ($v) y en el analitico ($w)")
         end
@@ -353,7 +378,7 @@ function main(args = ARGS)
 
     # ---- condicion inicial en el marco rotante
     Mb0 = if ic == "tdnegf"
-        [Ry(-Ω * (t0 - t_on)) * normalize(M0_td[k]) for k in 1:2]
+        [Ry(-Ω * (t0 - t_on)) * (axis == "z" ? O(sites[k])' * normalize(M0_td[k]) : normalize(M0_td[k])) for k in 1:2]
     elseif ic == "+y"
         [copy(YHAT), copy(YHAT)]
     elseif ic == "-y"
@@ -367,9 +392,9 @@ function main(args = ARGS)
     outdir = if !isempty(opt["--outdir"])
         opt["--outdir"]
     elseif K == 0.0 && !aniso_out
-        joinpath(OUTROOT, "output", layout, sep, tag * ic_label(ic))
+        joinpath(outroot(axis), "output", layout, sep, tag * ic_label(ic))
     else                                                          # <Kaxis>_anisotropy_output/<layout>/<sep>/<tag>/K_±me±n
-        joinpath(OUTROOT, Kaxis * "_anisotropy_output", layout, sep, tag, "K_" * klabel(K) * ic_label(ic))
+        joinpath(outroot(axis), Kaxis * "_anisotropy_output", layout, sep, tag, "K_" * klabel(K) * ic_label(ic))
     end
     f_lab = joinpath(outdir, "spins_t_llg.csv"); f_rot = joinpath(outdir, "spins_rot_llg.csv")
     if isfile(f_lab) && !overwrite
@@ -383,7 +408,7 @@ function main(args = ARGS)
     nsub = max(1, round(Int, dtout / dt)); h = dtout / nsub
     nout = floor(Int, (tf - t0) / dtout + 1e-9)
     @printf("LLG %s %s  %s\n  J_sd=%.3g Ω=%.4g θ=%.1f°  K=%g  t0=%.2f  t_final=%.2f (%.2f T)  h=%.3g  ic=%s\n",
-            layout, sep, tag, Jsd, Ω, rad2deg(θ), K, t0, t0 + nout * dtout, nout * dtout / T, h, ic)
+            layout, sep, tag * (axis == "z" ? "   precession axis z" : ""), Jsd, Ω, rad2deg(θ), K, t0, t0 + nout * dtout, nout * dtout / T, h, ic)
     MbD = [0.0, cos(θ), sin(θ)]
     M = vcat(Mb0[1], Mb0[2])
     traj = zeros(nout + 1, 7); traj[1, 1] = t0; traj[1, 2:7] = M
@@ -437,8 +462,8 @@ function main(args = ARGS)
             k = round(Int, (t - t0) / dtout) + 1
             (1 ≤ k ≤ size(traj, 1) && abs(traj[k, 1] - t) ≤ 1e-3) || continue
             R = Ry(Ω * (t - t_on))
-            for (q, m, v) in ((1, sD_m, MbD), (2, mF[1], traj[k, 2:4]), (3, mF[2], traj[k, 5:7]))
-                dmax[q] = max(dmax[q], maximum(abs.(R * v .- dat[r, 3m-1:3m+1])))
+            for (q, m, x, v) in ((1, sD_m, 0, MbD), (2, mF[1], a, traj[k, 2:4]), (3, mF[2], b, traj[k, 5:7]))
+                dmax[q] = max(dmax[q], maximum(abs.(tolab(x, R) * v .- dat[r, 3m-1:3m+1])))
             end
             ncmp += 1
         end
@@ -449,8 +474,11 @@ function main(args = ARGS)
     # ---- mirror relation between the sites -m and m: M̄_{-m} = R_y(-4 m θ_SO) M̄_m
     if a == -b
         Rm = Ry(-4b * asin(γso))
-        res = maximum(maximum(abs.(traj[k, 2:4] .- Rm * traj[k, 5:7])) for k in axes(traj, 1))
-        push!(diaglines, @sprintf("mirror relation M_{-m} = R_y(-4 m θ_SO) M_m: max residual = %.2e", res))
+        ks = axis == "z" ? (max(1, size(traj, 1) - kW):size(traj, 1)) : axes(traj, 1)
+        res = maximum(maximum(abs.(traj[k, 2:4] .- Rm * traj[k, 5:7])) for k in ks)
+        push!(diaglines, axis == "z" ?
+              @sprintf("mirror relation M̄_{-m} = R_y(-4 m θ_SO) M̄_m (rotating frame, last %g periods): max residual = %.2e", W, res) :
+              @sprintf("mirror relation M_{-m} = R_y(-4 m θ_SO) M_m: max residual = %.2e", res))
     end
     foreach(l -> println("  ", l), diaglines)
 
@@ -463,7 +491,7 @@ function main(args = ARGS)
         println(io, hdr)
         for k in keep
             t = traj[k, 1]; R = Ry(Ω * (t - t_on))
-            v = lr(R * MbD, R * traj[k, 2:4], R * traj[k, 5:7])
+            v = lr(tolab(0, R) * MbD, tolab(a, R) * traj[k, 2:4], tolab(b, R) * traj[k, 5:7])
             println(io, join([@sprintf("%.10g", t); [@sprintf("%.15e", x) for x in v]], ','))
         end
     end
@@ -478,6 +506,7 @@ function main(args = ARGS)
         println(io, "LLG efectiva de dos momentos (Floquet, marco rotante), RK4")
         println(io, "tag = ", tag, "   sitios del analitico: F1 = ", a, ", F2 = ", b)
         println(io, "layout = ", layout, "   columns M1, M2, M3 = ", layout == "FDF" ? "F1, D, F2" : "D, F1, F2")
+        println(io, "precession axis = ", axis, axis == "z" ? "   (M_m = O_m R_y(Ωt) M̄_m; kernel of the y driver)" : "")
         @printf(io, "J_sd = %.15g   Omega = %.15g   theta = %.15g rad (%.6g deg)   gammaSO = %.15g\n",
                 Jsd, Ω, θ, rad2deg(θ), γso)
         println(io, "tdnegf = ", tdir)
