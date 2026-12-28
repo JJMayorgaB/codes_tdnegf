@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 # run_steady.sh -- TDNEGF+LLG without anisotropy (K = 0), y precession, to the steady state
 # (run_steady.jl: segments of 30 periods until convergence, +1 segment, or MAX_PER = 150 periods).
-#   parameter sets: 1..8, the same numbers as in run_all.sh; default 1 2 4 5 8
-#                   (3, 6 and 7 are set 1 up to the SOC gauge, exact at K = 0)
+#   parameter sets: 1..8, the same numbers as in run_all.sh; default: the 8 sets
 #   configurations: LAYOUT=FDF (default): Fm1-1, Fm3-3, Fm4-4;  LAYOUT=DFF: F1-2, F3-6, F5-9
 #
 # Output:  y_precession/output/<LAYOUT>/<separation>/<param_tag>/
@@ -51,7 +50,7 @@ print(f'gso{f(g)}_jsd{f(j)}_th{round(float(th))}deg_Om{f(om)}_buf4_adyn0p0')" "$
 # Fm1-1 -> -1,1    F3-6 -> 3,6
 fpos() { local s=${1#F}; s=${s/-/,}; echo "${s//m/-}"; }
 
-if [ $# -gt 0 ]; then idx=("$@"); else idx=(1 2 4 5 8); fi
+if [ $# -gt 0 ]; then idx=("$@"); else idx=(1 2 3 4 5 6 7 8); fi
 
 echo "layout: $LAYOUT (${CONF[*]})   sets: ${idx[*]}   jobs at a time: $MAXJOBS   BLAS threads: $BLAS"
 n=0
