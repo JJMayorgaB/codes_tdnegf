@@ -20,10 +20,15 @@ Salida:  <eje>_precession/<KAXIS>_anisotropy_output/<disposicion>/<separacion>/<
 Si la carpeta ya tiene tramos, la corrida se retoma desde el ultimo checkpoint; si estado.txt
 dice convergido o tope, no se hace nada. FRESH=1 borra la carpeta y empieza de cero.
 
+T0_ONLY=1: only the initial state of the eLLG. The run stops at the first output sample with
+t >= t_on + t_rise (t0 of llg_two_moments.jl) and writes "t0" in estado.txt; of the CSVs, only
+spins_t.csv and strobe.csv. Launched again without T0_ONLY, it continues from that checkpoint to
+the steady state and writes all the files.
+
 Uso (desde TDNEGF_LLG_implementation):
     KANIS=5e-3 GSO=0.1 JSD=0.2 THETA=10 OMEGA=0.005 OPENBLAS_NUM_THREADS=8 julia run_aniso.jl y 1,2
 Variables: KANIS, KAXIS (z; anisotropy axis, z or y), GSO, JSD, THETA, OMEGA, SEG_PER (30), MAX_PER (150), TOL_CONV (1e-3),
-           N_CONV (5), FRESH (0).
+           N_CONV (5), FRESH (0), T0_ONLY (0).
 =#
 include(joinpath(@__DIR__, "common.jl"))
 
@@ -32,6 +37,7 @@ const MAX_PER  = parse(Int,     get(ENV, "MAX_PER", "150"))
 const TOL_CONV = parse(Float64, get(ENV, "TOL_CONV", "1e-3"))
 const N_CONV   = parse(Int,     get(ENV, "N_CONV", "5"))
 const MIN_ADV  = 1000            # tramo con menos pasos = sin avance; dos seguidos -> se aborta
+const T0_ONLY  = get(ENV, "T0_ONLY", "0") == "1"
 
 "Etiqueta de K igual a la de llg_two_moments.jl: 0, +5e-3, -1e-2, ..."
 function klabel(K::Float64)
@@ -43,6 +49,8 @@ function klabel(K::Float64)
 end
 
 stepidx(t::Float64) = round(Int, t / Δt)
+"Step of the first output sample ((i - 1) % OUT_STRIDE == 0) with t >= t_on + t_rise."
+step_t0() = OUT_STRIDE * ceil(Int, ((t_on + t_rise) / Δt - 1) / OUT_STRIDE - 1e-9) + 1
 jl_read(path, k) = jldopen(f -> f[k], path, "r")
 jl_dict(path) = jldopen(f -> Dict(k => f[k] for k in keys(f)), path, "r")
 
@@ -274,7 +282,7 @@ function run_aniso(fpos::AbstractVector{<:Integer}, axis::Symbol; outroot::Abstr
     outdir = joinpath(outroot, c0.layout, c0.sep, param_tag(c0), "K_" * klabel(K_an))
     get(ENV, "FRESH", "0") == "1" && rm(outdir; force = true, recursive = true)
     fe = joinpath(outdir, "estado.txt")
-    if isfile(fe) && strip(read(fe, String)) in ("convergido", "tope")
+    if isfile(fe) && strip(read(fe, String)) in (T0_ONLY ? ("convergido", "tope", "t0") : ("convergido", "tope"))
         println("ya terminada (", strip(read(fe, String)), "): ", outdir)
         return outdir
     end
@@ -289,6 +297,7 @@ function run_aniso(fpos::AbstractVector{<:Integer}, axis::Symbol; outroot::Abstr
             γ, γso, j_sd, rad2deg(θ_max), Ω, T_drive, K_an, damping_relax, damping_dyn)
     @printf("tramos de %d periodos, tope %d periodos, convergencia %.0e en %d periodos\n",
             SEG_PER, MAX_PER, TOL_CONV, N_CONV)
+    T0_ONLY && @printf("T0_ONLY: the run stops at t0 = %.1f\n", step_t0() * Δt)
     println("salidas en ", outdir)
     println("="^72); flush(stdout)
     write_geometry_csv(c)
@@ -301,7 +310,7 @@ function run_aniso(fpos::AbstractVector{<:Integer}, axis::Symbol; outroot::Abstr
                  zeros(c.Nx, 3), Int[], Float64[], Matrix{Float64}[], 1, -1)
     resume!(r)
 
-    i_max = stepidx(t_on + MAX_PER * T_drive)
+    i_max = T0_ONLY ? step_t0() : stepidx(t_on + MAX_PER * T_drive)
     len1, len = stepidx(t_on + SEG_PER * T_drive), stepidx(SEG_PER * T_drive)
     n_short = 0
     estado = "en curso"
@@ -309,7 +318,7 @@ function run_aniso(fpos::AbstractVector{<:Integer}, axis::Symbol; outroot::Abstr
         if r.i_stop > 0 && r.i ≥ r.i_stop
             estado = "convergido"; break
         elseif r.i ≥ i_max
-            estado = "tope"; break
+            estado = T0_ONLY ? "t0" : "tope"; break
         end
         target = r.i == 0 ? len1 : r.i + len
         r.i_stop > 0 && (target = min(target, r.i_stop))
@@ -345,7 +354,7 @@ function run_aniso(fpos::AbstractVector{<:Integer}, axis::Symbol; outroot::Abstr
     println("estado final: ", estado, "   t = ", r.i * Δt, "   (", round((r.i * Δt - t_on) / T_drive, digits = 2),
             " periodos de driver)")
     write_strobe_csv(r)
-    merge_segments(r)
+    merge_segments(r; only_spins = T0_ONLY)
     write_params_txt(c; t_fin = r.i * Δt, extra = params_extra(r, estado))
     write(fe, estado * "\n")
     return outdir
