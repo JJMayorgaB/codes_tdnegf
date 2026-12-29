@@ -22,6 +22,8 @@ Without --K: the runs without anisotropy, y_precession/output/ in both implement
 run_config.jl, and llg_two_moments.jl), figure ../y_precession/output/<layout>/<sep>/<tag>/figures/M_psd_<a>-<b>_cmp.jpg.
 --axis z: runs of the z driver, z_precession instead of y_precession in all the paths.
 FDF (--sites=-1,1): folder FDF/Fm1-1 and file M_psd_m1-1_cmp...  Only jpg by default (--formats jpg,svg,pdf).
+--twin [local|exchange]: the eLLG is drawn as its twin attractor by symmetry (operacion_twin, gemelo); the file name
+ends with _twin (local) or _twinex (exchange).
 
 Uso (desde LLG_equation):
     python plot_aniso_cmp.py --tag gso0p1_jsd0p2_th10deg_Om0p005 --sites 1,2 --K 5e-3 [--Kaxis y]
@@ -76,7 +78,7 @@ def leer_llg(llgdir, tag, a, b, lab, kaxis, con_td=True, axis='y'):
               os.path.join(TD_ROOT, f'{axis}_precession', f'{kaxis}_anisotropy_output', rel, f'K_{lab}'))
     # the K = 0 runs before December 2026 do not write K
     K = 0.0 if lab is None and not re.search(r'(?<![\w])K\s*=', txt) else num('K')
-    return dict(Omega=num('Omega'), K=K, tdnegf=os.path.normpath(td))
+    return dict(Omega=num('Omega'), K=K, gso=num('gammaSO'), tdnegf=os.path.normpath(td))
 
 
 def leer_td_K(td):
@@ -105,6 +107,41 @@ def _banda_libre(ys, lo, hi, alto=0.22, margen=0.04):
     return cand[k], cnt[k]
 
 
+def operacion_twin(pedida, axis, kaxis, a, b, gso, K):
+    """Symmetry used for --twin: 'local' or 'exchange' (see gemelo). It stops if the case does not have it.
+    local: y driver, always; z driver, with anisotropy along y (the SOC is a pure gauge) or, with
+    anisotropy along z, only if the SOC leaves the axis of the two F along z or x (sin 4mθ_SO = 0; without SOC, always).
+    exchange: z driver in FDF, for both anisotropy axes."""
+    th = math.asin(gso)
+    local = axis == 'y' or kaxis == 'y' or K == 0.0 or all(abs(math.sin(4 * m * th)) < 1e-9 for m in (a, b))
+    exchange = axis == 'z' and a == -b
+    if pedida == 'auto':
+        pedida = 'local' if local else 'exchange'
+    if not (local if pedida == 'local' else exchange):
+        raise SystemExit(f'--twin: ({axis},{kaxis}) with sites {a},{b} and gammaSO = {gso:g} does not have the '
+                         f'{pedida} symmetry' + ('' if local or exchange else ': no twin attractor by symmetry'))
+    return pedida
+
+
+def gemelo(L, T, a, b, op, axis, gso):
+    """Twin by symmetry of the trajectory L of the eLLG (laboratory), half a period later:
+    local:     M_m(t) -> R_n(pi) M_m(t - T/2), n_m = local precession axis: y for the y driver and
+               (sin 2mθ_SO, 0, cos 2mθ_SO) for the z driver
+    exchange:  M_m(t) -> R_z(pi) M_{-m}(t - T/2)  (z driver, FDF)
+    m = 0 is the driver, which does not change: R_n(pi) M_D(t - T/2) = M_D(t)."""
+    sitios = (a, 0, b) if a < 0 else (0, a, b)             # columns M1, M2, M3, from left to right
+    th = math.asin(gso)
+    G = L.copy()
+    for k, m in enumerate(sitios):
+        q = 2 - k if op == 'exchange' else k
+        v = L[[f'M{q + 1}_{c}' for c, _ in COMP]].to_numpy()
+        n = np.array([0.0, 1.0, 0.0]) if axis == 'y' else \
+            np.array([0.0, 0.0, 1.0]) if op == 'exchange' else np.array([math.sin(2 * m * th), 0.0, math.cos(2 * m * th)])
+        G[[f'M{k + 1}_{c}' for c, _ in COMP]] = 2 * (v @ n)[:, None] * n - v        # R_n(pi) v
+    G['t'] = L['t'] + 0.5 * T
+    return G
+
+
 def main():
     ap = argparse.ArgumentParser(description='TDNEGF+LLG con anisotropia frente a la eLLG: M_i(t) y su PSD.')
     ap.add_argument('--tag', default='gso0p1_jsd0p2_th10deg_Om0p005')
@@ -120,9 +157,10 @@ def main():
                     help='relleno con ceros de la PSD (1: sin relleno; la ventana es un numero entero de periodos y los\n'
                          'armonicos caen en los bins, sin lobulos laterales que ensucien la escala log)')
     ap.add_argument('--keep-dc', action='store_true', help='no restar la media antes de la PSD')
-    ap.add_argument('--twin', action='store_true',
-                    help='dibujar el gemelo de la eLLG, R_y(pi) M(t - T/2) (x -> -x, z -> -z, medio periodo despues): '
-                         'el atractor equivalente por la simetria giro de 180 grados en y + T/2')
+    ap.add_argument('--twin', nargs='?', const='auto', choices=['auto', 'local', 'exchange'],
+                    help='draw the twin of the eLLG, the equivalent attractor by symmetry, half a period later: local, '
+                         'R_n(pi) M_m(t - T/2) (n: local precession axis; y driver: x -> -x, z -> -z), or exchange, '
+                         'R_z(pi) M_{-m}(t - T/2) (only z driver in FDF). Without a value: local if the case has it, else exchange')
     ap.add_argument('--no-td', action='store_true',
                     help='solo la eLLG (prueba de la figura sin la corrida de TDNEGF con anisotropia)')
     ap.add_argument('--formats', default='jpg')
@@ -145,15 +183,12 @@ def main():
     L = pd.read_csv(os.path.join(llgdir, 'spins_t_llg.csv')).sort_values('t')
     tL = L['t'].max()
     if args.twin:
-        # gemelo por simetria: girar 180 grados alrededor de y (x -> -x, z -> -z) y adelantar T/2,
-        # M_twin(t) = R_y(pi) M(t - T/2); se recorta al mismo t final para conservar la ventana
-        L = L.copy()
-        for m in (1, 2, 3):
-            for c in 'xz':
-                L[f'M{m}_{c}'] = -L[f'M{m}_{c}']
-        L['t'] = L['t'] + 0.5 * T
+        # se recorta al mismo t final para conservar la ventana
+        args.twin = operacion_twin(args.twin, args.axis, args.Kaxis, a, b, p['gso'], args.K)
+        L = gemelo(L, T, a, b, args.twin, args.axis, p['gso'])
         L = L[L['t'] <= tL + 1e-6]
-        print('  --twin: eLLG dibujada como R_y(pi) M(t - T/2)')
+        print('  --twin: eLLG drawn as ' + ('R_z(pi) M_{-m}(t - T/2)' if args.twin == 'exchange' else
+                                            'R_y(pi) M(t - T/2)' if args.axis == 'y' else 'R_n(pi) M_m(t - T/2)'))
     if con_td:
         Ktd, estado = leer_td_K(td)
         if lab is None and Ktd is None:
@@ -308,7 +343,7 @@ def main():
     outdir = os.path.join(llgdir, 'figures')
     os.makedirs(outdir, exist_ok=True)
     for ext in formats:
-        path = os.path.join(outdir, f'M_psd_{os.path.basename(carpeta(a, b))[1:]}_cmp' + (f'_K_{lab}' if lab is not None else '') + ('_twin' if args.twin else '') + f'.{ext}')
+        path = os.path.join(outdir, f'M_psd_{os.path.basename(carpeta(a, b))[1:]}_cmp' + (f'_K_{lab}' if lab is not None else '') + {None: '', 'local': '_twin', 'exchange': '_twinex'}[args.twin] + f'.{ext}')
         fig.savefig(path, bbox_inches='tight', dpi=300)
         print(f'  -> {path}')
     plt.close(fig)

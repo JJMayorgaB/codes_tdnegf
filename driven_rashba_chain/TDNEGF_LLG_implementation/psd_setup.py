@@ -9,6 +9,7 @@ Figures (only jpg, log scale) in <corrida>/figures/. Sites relative to the drive
     psd_lead_currents_<a>-<b>T_log  1x2: PSD de las corrientes de espin en el lead L y en el R
     psd_bond_<i>-<j>_<a>-<b>T_log   1x1: PSD de la corriente de espin del enlace i -> j (m1 = -1), for each
                                     pair of LMMs that are nearest neighbours (DFF/F1-2, FDF/Fm1-1)
+In the runs with anisotropy the names do not have "_log" (limit of 259 characters of the paths in Windows).
 The PSD of the moments M_i is in the TDNEGF+LLG vs eLLG figures (plot_llg_two_moments.py).
 Cada panel mide (5, 4). Lineas punteadas verticales en los armonicos n Omega.
 
@@ -172,7 +173,8 @@ def figura_paneles(paneles, titulos, ylabels, escala, wmax, figdir, nombre,
     if ders[-1] is not None and ylabel_der is not None:
         ders[-1].set_ylabel(ylabel_der, color=SPIN_COLORS['sy'])
     _alpha_legend(axes[0])
-    _save(fig, figdir, f'{nombre}_{escala}')
+    # runs with anisotropy: without "_log", because K_<K> makes the path longer (Windows accepts at most 259 characters)
+    _save(fig, figdir, nombre if 'anisotropy_output' in figdir else f'{nombre}_{escala}')
 
 
 def main():

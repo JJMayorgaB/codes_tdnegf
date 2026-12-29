@@ -12,11 +12,10 @@ FDF (--sites=-1,1): folder FDF/Fm1-1, and the panels go from left to right, F, D
                         discontinua) y LLG-Floquet en linea continua (mismo color por componente). La ventana de la LLG se corre un
                         numero entero de periodos para que caiga sobre la de TDNEGF: la fase del
                         driver coincide y el panel del D sirve de control.
-    psd_cmp_{log,lin}   1x3 (D, F1, F2): PSD de M^alpha_m en los ultimos --psd-periods periodos de
+    psd_cmp_log         1x3 (D, F1, F2), log scale only: PSD de M^alpha_m en los ultimos --psd-periods periodos de
                         cada simulacion (TDNEGF: one circle on each peak, LLG continua). Misma definicion que
                         psd_setup.py: P(w) = |Σ w_n x_n e^{iwt_n}|^2/(Σ w_n)^2 con ventana de Hann,
-                        A cos(w0 t) -> pico (A/2)^2; en la escala lineal la componente y va en un
-                        eje derecho propio (verde); with --axis z it is the z component (red).
+                        A cos(w0 t) -> pico (A/2)^2.
     spins_rot_llg       1x3 (D, F1, F2): Mbar^alpha_m(t) en el marco rotante, toda la evolucion guardada
                         en spins_rot_llg.csv (with --save-last N, the last N periods). No se compara con TDNEGF.
 
@@ -289,7 +288,7 @@ def fig_psd(llgdir, p, td, D, nper, wmax, pad, formats):
     PD = None
     if D is not None:
         PD = _psd_final(D, [f'M{m}_{a}' for m in ms for a, _ in COMP], T, nper, p['Omega'], wmax, pad)
-    for esc in ('log', 'lin'):
+    for esc in ('log',):                                     # only log scale, as in psd_setup.py
         fig, axes = plt.subplots(1, 3, figsize=(15, 4))
         ders = []
         for k, ax in enumerate(axes):
