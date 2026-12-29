@@ -1,81 +1,100 @@
 #!/usr/bin/env bash
-# run_llg_aniso.sh -- llg_two_moments.jl con anisotropia -K Σ (M^z)^2 de los F, para los conjuntos
-# dados (por defecto los dos de la prueba del SOC), las configuraciones DFF F1-2, F3-6, F5-9 y
-# K ∈ {0, ±1e-4, ±5e-4, ±1e-3, ±5e-3, ±1e-2, ±5e-2}.
+# run_llg_aniso.sh -- eLLG (llg_two_moments.jl) with anisotropy H_K = -K Σ (û·M)^2 of the F, for the
+# same 864 cases as run_aniso.sh (TDNEGF_LLG_implementation), with the same selection:
+#   cases (driver axis, anisotropy axis): (y,z), (z,z), (z,y)
+#   separations: DFF F1-2, F3-6, F5-9;  FDF Fm1-1, Fm3-3, Fm4-4
+#   K ∈ {±1e-4, ±5e-4, ±1e-3, ±5e-3, ±1e-2, ±5e-2}
+#   parameter sets: 1..8, the same numbers as in run_all.sh, and 0 = set 1 with γso = 0;
+#                   default 0 1 3 (γso = 0, 0.1, 0.5), and 0..8 for (y,z) in DFF
 #
-# Sin corte en los coeficientes (CUTOFF_COEF=false), 1000 periodos (F5-9 necesita ~1000 para
-# converger), y en los CSV solo los ultimos 40 periodos (la integracion y los diagnosticos de
-# convergencia usan toda la evolucion; quedan en params_llg.txt).
+# Initial state: always the one of the TDNEGF+LLG run with the same K at t0 = t_on + t_rise
+# (run_aniso.sh; state "t0", "convergido" or "tope"). A case without that run is reported and skipped.
+# PERIODS = 3000 periods from t0, no cutoff in the coefficients; the CSVs keep the last SAVE_LAST = 40
+# periods (the integration and the diagnostics use the whole evolution).
+# UNTIL_TD=1: up to the t_final of the TDNEGF+LLG run instead of PERIODS, to compare both at equal
+# times (only needed for quasi-periodic states; it replaces the result of the scan).
 #
-# Salida: ../y_precession/<KAXIS>_anisotropy_output/DFF/F<a>-<b>/<tag>/K_<±me±n>/  (K = 0 -> K_0, la referencia sin anisotropia)
-# Logs:   ../y_precession/<KAXIS>_anisotropy_output/logs/DFF/F<a>-<b>/<tag>/K_<±me±n>.log
+# Output:  ../<driver>_precession/<anisotropy>_anisotropy_output/<DFF|FDF>/<separation>/<tag>/K_<K>/
+# Logs:    ../<driver>_precession/<anisotropy>_anisotropy_output/logs/<DFF|FDF>/<separation>/<tag>/K_<K>.log
+# Launched again, it skips the finished cases: those that started from the TDNEGF+LLG run with the same K
+# and have at least PERIODS periods. Any other result in the folder is replaced. OVERWRITE=1 repeats all.
 #
-# Uso (desde LLG_equation):
-#   bash run_llg_aniso.sh                                        # los dos conjuntos, 8 a la vez
-#   PAR=16 bash run_llg_aniso.sh gso0p1_jsd0p2_th10deg_Om0p005
-#   EXTRA="--overwrite" bash run_llg_aniso.sh                     # recalcular lo que ya exista
-#   SITES_LIST="5,9" KS_LIST="0 1e-4 -1e-4" PERIODS=5000 EXTRA="--overwrite" bash run_llg_aniso.sh
-#                                                                # solo esas configuraciones y esos K
-#   TD_ANISO=1 SITES_LIST="1,2" KS_LIST="5e-3 -5e-3 1e-2 -1e-2" bash run_llg_aniso.sh
-#       estado inicial = el de TDNEGF con la misma K (y_precession/<KAXIS>_anisotropy_output de run_aniso.jl,
-#       solo corridas terminadas), hasta el t_final de esa corrida; reemplaza la carpeta K_<K>
-#   KAXIS=y bash run_llg_aniso.sh                                # anisotropy axis: z (default) or y
+# Usage (in tmux, from LLG_equation):
+#   bash run_llg_aniso.sh                      # the 864 cases
+#   CASES="z,z z,y" SEPS="F1-2 Fm1-1" KS_LIST="1e-2 -1e-2" bash run_llg_aniso.sh 1 3     # only those
 set -u
 cd "$(dirname "$0")"
 
-PAR=${PAR:-8}
+PAR=${PAR:-24}
 JULIA=${JULIA:-julia}
-PERIODS=${PERIODS:-1000}
+PERIODS=${PERIODS:-3000}
 SAVE_LAST=${SAVE_LAST:-40}
-EXTRA=${EXTRA:-}
-export CUTOFF_COEF=false
-KAXIS=${KAXIS:-z}
-# TD_ANISO=1: estado inicial desde las corridas de TDNEGF con anisotropia (run_aniso.jl), no desde K = 0
-TDA="$(cd ../../TDNEGF_LLG_implementation/y_precession && pwd)/${KAXIS}_anisotropy_output/DFF"
-LOGS=../y_precession/${KAXIS}_anisotropy_output/logs/DFF
-# SITES_LIST y KS_LIST (opcionales, separados por espacios) restringen las configuraciones y los K
-read -r -a SITES <<< "${SITES_LIST:-1,2 3,6 5,9}"
-read -r -a KS <<< "${KS_LIST:-0 1e-4 -1e-4 5e-4 -5e-4 1e-3 -1e-3 5e-3 -5e-3 1e-2 -1e-2 5e-2 -5e-2}"
+UNTIL_TD=${UNTIL_TD:-0}
+OVERWRITE=${OVERWRITE:-0}
+export CUTOFF_COEF=false OPENBLAS_NUM_THREADS=1
+read -r -a CASE <<< "${CASES:-y,z z,z z,y}"
+read -r -a SEP <<< "${SEPS:-F1-2 F3-6 F5-9 Fm1-1 Fm3-3 Fm4-4}"
+read -r -a KS <<< "${KS_LIST:-1e-4 -1e-4 5e-4 -5e-4 1e-3 -1e-3 5e-3 -5e-3 1e-2 -1e-2 5e-2 -5e-2}"
 
-if [ $# -gt 0 ]; then tags=("$@"); else
-  tags=(gso0p1_jsd0p2_th10deg_Om0p005 gso0p5_jsd0p2_th10deg_Om0p005)
-fi
+# tags of the sets of run_aniso.sh (index = number of the set)
+TAGS=(gso0p0_jsd0p2_th10deg_Om0p005
+      gso0p1_jsd0p2_th10deg_Om0p005
+      gso0p1_jsd0p2_th30deg_Om0p005
+      gso0p5_jsd0p2_th10deg_Om0p005
+      gso0p1_jsd0p2_th10deg_Om0p02
+      gso0p5_jsd0p2_th30deg_Om0p02
+      gso0p2588_jsd0p2_th10deg_Om0p005
+      gso0p1951_jsd0p2_th10deg_Om0p005
+      gso0p1_jsd0p5_th10deg_Om0p005)
 
-# etiqueta de la carpeta, igual que klabel de llg_two_moments.jl: 1e-3 -> +1e-3, -0.05 -> -5e-2, 0 -> 0
-klab() { python3 -c "import sys,math
-K=float(sys.argv[1])
-if K==0: print('0'); sys.exit()
-e=math.floor(math.log10(abs(K))+1e-9); m=abs(K)/10**e
-print(('+' if K>0 else '-')+(str(round(m)) if abs(m-round(m))<1e-9 else '%g'%m)+'e'+str(e))" "$1"; }
+klab() { case "$1" in -*) echo "$1" ;; *) echo "+$1" ;; esac; }
+# Fm1-1 -> -1,1    F3-6 -> 3,6
+fpos() { local s=${1#F}; s=${s/-/,}; echo "${s//m/-}"; }
+# finished = initial state of a TDNEGF+LLG run with anisotropy and at least PERIODS periods
+# (llg_two_moments.jl writes params_llg.txt at the end)
+finished() {
+  grep -q '^tdnegf = .*_anisotropy_output/' "$1" 2>/dev/null &&
+    awk -v n="$PERIODS" '/^t_on = /{ok = ($9 - $6) / $12 > n - 1} END{exit !ok}' "$1"
+}
 
-n=0
-for t in "${tags[@]}"; do
-  for s in "${SITES[@]}"; do
-    lab="F${s/,/-}"
-    mkdir -p "$LOGS/$lab/$t"
-    for K in "${KS[@]}"; do
-      while [ "$(jobs -rp | wc -l)" -ge "$PAR" ]; do wait -n; done
-      kl=$(klab "$K")
-      log="$LOGS/$lab/$t/K_$kl.log"
-      if [ "${TD_ANISO:-0}" = 1 ]; then
-        # estado inicial y ventana de la corrida de TDNEGF con la misma K (run_aniso.jl):
-        # la eLLG arranca de su estado en t_on + t_rise y termina en su t_final
-        tdir="$TDA/$lab/${t}_buf4_adyn0p0/K_$kl"
-        est=$(cat "$tdir/estado.txt" 2>/dev/null)
-        if [ "$est" != convergido ] && [ "$est" != tope ]; then
-          echo "  $lab $t K=$K: TDNEGF sin terminar (${est:-sin estado.txt}), se salta"; continue
+echo "cases: ${CASE[*]}   separations: ${SEP[*]}   sets: ${*:-default}   K: ${KS[*]}"
+echo "jobs at a time: $PAR   periods: $([ "$UNTIL_TD" = 1 ] && echo "up to t_final of TDNEGF+LLG" || echo "$PERIODS")"
+n=0; ndone=0; nmiss=0
+for cs in "${CASE[@]}"; do
+  ax=${cs%,*}; kax=${cs#*,}
+  OUT=../${ax}_precession/${kax}_anisotropy_output
+  TD=$(cd ../../TDNEGF_LLG_implementation && pwd)/${ax}_precession/${kax}_anisotropy_output
+  for c in "${SEP[@]}"; do
+    case "$c" in Fm*) lay=FDF ;; *) lay=DFF ;; esac
+    if [ $# -gt 0 ]; then idx=("$@")
+    elif [ "$cs/$lay" = y,z/DFF ]; then idx=(0 1 2 3 4 5 6 7 8)
+    else idx=(0 1 3); fi
+    for k in "${idx[@]}"; do
+      t=${TAGS[$k]}
+      mkdir -p "$OUT/logs/$lay/$c/$t"
+      for K in "${KS[@]}"; do
+        d=$lay/$c/$t/K_$(klab "$K")
+        td=$TD/$lay/$c/${t}_buf4_adyn0p0/K_$(klab "$K")
+        case "$(cat "$td/estado.txt" 2>/dev/null)" in
+          t0) [ "$UNTIL_TD" = 1 ] && { echo "  NO STEADY STATE in TDNEGF+LLG, skipped: $ax,$kax $d"; nmiss=$((nmiss + 1)); continue; } ;;
+          convergido|tope) ;;
+          *) echo "  NO TDNEGF+LLG RUN, skipped: $ax,$kax $d"; nmiss=$((nmiss + 1)); continue ;;
+        esac
+        if [ "$UNTIL_TD" = 1 ]; then
+          len=(--tfinal "$(grep -oP 't_final = \K[0-9.eE+-]+' "$td/params.txt" | head -n 1)")
+        else
+          len=(--periods "$PERIODS")
+          if [ "$OVERWRITE" != 1 ] && finished "$OUT/$d/params_llg.txt"; then ndone=$((ndone + 1)); continue; fi
         fi
-        tf=$(grep -oP 't_final = \K[0-9.eE+-]+' "$tdir/params.txt" | head -n 1)
-        targs=(--tdnegf "$tdir" --tfinal "$tf" --overwrite)
-      else
-        targs=(--periods "$PERIODS")
-      fi
-      ( "$JULIA" llg_two_moments.jl --tag "$t" --sites "$s" --K "$K" --Kaxis "$KAXIS" --aniso-out \
-            "${targs[@]}" --save-last "$SAVE_LAST" $EXTRA > "$log" 2>&1 \
-          && echo "  $lab $t K=$K: listo" || echo "  $lab $t K=$K: FALLO (ver $log)" ) &
-      n=$((n + 1))
+        while [ "$(jobs -rp | wc -l)" -ge "$PAR" ]; do wait -n; done
+        log="$OUT/logs/$d.log"
+        ( "$JULIA" llg_two_moments.jl --axis "$ax" --Kaxis "$kax" --tag "$t" --sites "$(fpos "$c")" --K "$K" \
+              --tdnegf "$td" "${len[@]}" --save-last "$SAVE_LAST" --overwrite > "$log" 2>&1 \
+            || echo "  FAILED: $ax,$kax $d (see $log)" ) &
+        n=$((n + 1))
+      done
     done
   done
 done
 wait
-echo "corridas lanzadas: $n"
+echo "done ($n launched, $ndone already finished, $nmiss without TDNEGF+LLG run)"

@@ -10,11 +10,12 @@ F1, F2 en los sitios a < b del lead derecho, con el driver D en el sitio 0:
 y la trayectoria fisica M_i(t) = R_y(Ω (t - t_on)) M̄_i(t)  (t_on: fase cero del driver,
 la de common.jl). El driver en el marco rotante es fijo, M̄_D = (0, cos θ, sin θ).
 
-Precession axis (--axis, default y). For the z driver (K = 0) the same equation holds, with the
+Precession axis (--axis, default y). For the z driver the same equation holds, with the
 same 𝒜̄, 𝒟̄, s̄ of the y driver, in a frame that depends on the site m (signed; m = 0 is D):
     M_m(t) = O_m R_y(Ω (t - t_on)) M̄_m(t),   φ = 2 m θ_SO,
     O_m = [sin φ cos φ, sin φ, cos²φ;  cos φ, 0, -sin φ;  -sin²φ, cos φ, -sin φ cos φ].
-Only the initial state (O_m^T M_m), the output and the comparison with TDNEGF use O_m.
+Only the initial state (O_m^T M_m), the anisotropy axis (O_m^T û), the output and the comparison
+with TDNEGF use O_m.
 
 Signo: el de TDNEGF (Sunny) y el de Heisenberg para Ĥ_sd = -J_sd σ̂·M, es decir
 ∂_t M = +J_sd M × ⟨σ̂⟩ en el laboratorio; al pasar al marco rotante el termino
@@ -30,6 +31,10 @@ Anisotropia uniaxial en z de los F (opcional, --K), H_K = -K Σ_{j∈F} (M_j^z)^
 (M_j = R_y(Ωt) M̄_j, t = t_lab - t_on) es 2K (ē·M̄_j) ē con ē(t) = R_y(-Ωt) ẑ = (-sin Ωt, 0, cos Ωt):
 la LLG deja de ser autonoma. Como ẑ ⊥ ŷ (eje del Rashba), con K ≠ 0 el SOC deja de ser gauge.
 With --Kaxis y the axis is ŷ: H_K = -K Σ (M_j^y)^2 and ē(t) = R_y(-Ωt) ŷ = ŷ.
+With the z driver the axis depends on the site, ē_m(t) = R_y(-Ωt) O_m^T û (φ = 2 m θ_SO):
+    û = ẑ:  ē_m = (sin φ sin(Ωt - φ), cos φ, -sin φ cos(Ωt - φ)),
+    û = ŷ:  ē_m = (cos(Ωt - φ), 0, sin(Ωt - φ));  here the SOC is still a pure gauge, because the
+            rotation R_y(φ) that removes it from the kernel also removes φ from ē_m.
 La anisotropia es clasica: no cambia el kernel (𝒜̄, 𝒟̄, s̄).
 
 Layouts, from the signs of --sites a,b (signed distances to the driver, a < b):
@@ -69,7 +74,7 @@ In FDF the folders are FDF/Fm1-1 instead of DFF/F<a>-<b>.
 
 Uso:
     julia llg_two_moments.jl --tag gso0p1_jsd0p2_th10deg_Om0p005 --sites 3,6
-        [--axis y|z]                         # precession axis of the driver (default y); z only with K = 0
+        [--axis y|z]                         # precession axis of the driver (default y)
         [--tdnegf RUTA|none]                 # por defecto se deduce del tag y los sitios
         [--ic tdnegf|+y|-y|"x,y,z;x,y,z"]    # condicion inicial (defecto: tdnegf, o +y sin TDNEGF)
         [--t0 T] [--ton T]                   # sin TDNEGF: t0 = 0, t_on = 0
@@ -200,7 +205,7 @@ struct Model
     D::Matrix{Matrix{Float64}}          # D[i,j] = 𝒟̄_ij (3x3)
     s::Vector{Vector{Float64}}          # s̄_i
     K::Float64                          # anisotropia -K Σ (M^z)^2 (laboratorio)
-    u::Vector{Float64}                  # anisotropy axis û (laboratory)
+    u::Vector{Vector{Float64}}          # anisotropy axis of each F: û (y driver), O_m^T û (z driver)
     t_on::Float64                       # fase cero del driver: t de Floquet = t - t_on
 end
 
@@ -210,10 +215,10 @@ function rhs(m::Model, M::Vector{Float64}, t::Float64)
     L = Matrix{Float64}(I, 6, 6)
     r = zeros(6)
     φ = m.Ω * (t - m.t_on)
-    ē = Ry(-φ) * m.u                                             # R_y(-Ωt) û en el marco rotante
     for i in 1:2
         Bi = m.s[i] + (m.Ω / m.Jsd) * YHAT
         if m.K != 0.0
+            ē = Ry(-φ) * m.u[i]                                    # anisotropy axis in the rotating frame
             Bi += (2m.K / m.Jsd) * dot(ē, Mv[i]) * ē               # anisotropia -K (û·M)^2
         end
         for j in 1:2
@@ -325,11 +330,11 @@ function main(args = ARGS)
     K = parse(Float64, opt["--K"])
     Kaxis = opt["--Kaxis"]
     Kaxis in ("z", "y") || error("--Kaxis: use z or y")
-    (axis == "z" && (K != 0.0 || aniso_out)) && error("--axis z: only K = 0 is implemented")
     u = Kaxis == "y" ? YHAT : [0.0, 0.0, 1.0]
     # R_y(Ωt) M̄ -> laboratory: O_m for the z driver, nothing for the y driver
     O(m) = Omat(m, atan(γso, parse(Float64, meta["gamma"])))
     tolab(m, R) = axis == "z" ? O(m) * R : R
+    uF = [axis == "z" ? O(m)' * u : u for m in sites]          # anisotropy axis of each F without R_y(-Ωt)
     T = 2π / Ω
 
     # ---- TDNEGF
@@ -388,7 +393,7 @@ function main(args = ARGS)
         [parse_vec(v[1]), parse_vec(v[2])]
     end
 
-    model = Model(Jsd, Ω, θ, A, D, s, K, u, t_on)
+    model = Model(Jsd, Ω, θ, A, D, s, K, uF, t_on)
     outdir = if !isempty(opt["--outdir"])
         opt["--outdir"]
     elseif K == 0.0 && !aniso_out

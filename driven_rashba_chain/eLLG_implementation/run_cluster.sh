@@ -16,6 +16,10 @@
 #   THREADS=12 SITES=10 bash run_cluster.sh
 #   bash run_cluster.sh 1 6 7           # solo esos conjuntos
 #
+#   RUN=values bash run_cluster.sh 0    # chi(0), i d_omega chi(0), LLG elements and sbar only (what the eLLG
+#                                       # needs), sites 1..SITES; logs in kernels/logs/sites1-10_values_<tag>.log
+# Set 0 = set 1 with gamma_SO = 0 (same number as in run_aniso.sh); it is only run when asked for.
+#
 # Signed sites (left lead m <= -1, right lead m >= 1, without 0), step 1 is not repeated:
 #   SITES=-10,10 RUN=values bash run_cluster.sh   # chi(0), i d_omega chi(0), LLG elements and sbar, 400 pairs
 #   SITES=-10,10 RUN=curves bash run_cluster.sh   # kernel in omega and tau, the 300 pairs that are not in DFF
@@ -32,12 +36,13 @@ case "$SITES" in
   *,*) SIGNED=1; LABEL="sites${SITES/,/-}"
        [ "$RUN" = values ] || [ "$RUN" = curves ] || { echo "signed SITES=$SITES needs RUN=values or RUN=curves"; exit 1; } ;;
   *)   SIGNED=0; LABEL="sites1-${SITES}"
-       [ -z "$RUN" ] || { echo "RUN is only for signed sites (SITES=-10,10)"; exit 1; } ;;
+       [ -z "$RUN" ] || [ "$RUN" = values ] || { echo "RUN=$RUN is only for signed sites (SITES=-10,10)"; exit 1; } ;;
 esac
 mkdir -p kernels/logs
 
-# tag | γ_SO | γ = sqrt(1-γ_SO²) (γ̃ = 1) | J_sd | θ (grados) | Ω
+# tag | γ_SO | γ = sqrt(1-γ_SO²) (γ̃ = 1) | J_sd | θ (grados) | Ω      (index = number of the set)
 SETS=(
+  "gso0p0_jsd0p2_th10deg_Om0p005   0                  1                0.2 10 0.005"
   "gso0p1_jsd0p2_th10deg_Om0p005   0.1                0.99498743710662   0.2 10 0.005"
   "gso0p1_jsd0p2_th30deg_Om0p005   0.1                0.99498743710662   0.2 30 0.005"
   "gso0p5_jsd0p2_th10deg_Om0p005   0.5                0.8660254037844386 0.2 10 0.005"
@@ -52,14 +57,14 @@ run_set () {
   local tag=$1 gso=$2 gam=$3 jsd=$4 th=$5 om=$6
   local log="kernels/logs/${tag}.log"
   local P=(--params none --tag "$tag" --gso "$gso" --gamma "$gam" --jsd "$jsd" --theta "$th" --Omega "$om")
-  [ "$SIGNED" -eq 1 ] && log="kernels/logs/${LABEL}_${RUN}_${tag}.log"
+  [ -n "$RUN" ] && log="kernels/logs/${LABEL}_${RUN}_${tag}.log"
   (
     echo "=== $tag   (inicio $(date))"
-    if [ "$SIGNED" -eq 1 ]; then
+    if [ -n "$RUN" ]; then
       if [ "$RUN" = values ]; then
         "$JULIA" -t "$THREADS" kernel_elements.jl "${P[@]}" --chi0 --sites "$SITES"       || exit 1
         "$JULIA" llg_elements.jl "kernels/${tag}/data/kernel_chi0_${LABEL}.csv" \
-                 --configs "-1,1;-3,3;-4,4"                                               || exit 1
+                 --configs "$([ "$SIGNED" -eq 1 ] && echo "-1,1;-3,3;-4,4" || echo "1,2;3,6;5,9")" || exit 1
         "$JULIA" -t "$THREADS" kernel_elements.jl "${P[@]}" --sbar --sites "$SITES"       || exit 1
       else
         "$JULIA" -t "$THREADS" kernel_elements.jl "${P[@]}" --kernel --sites "$SITES" --skip-right || exit 1
@@ -84,7 +89,7 @@ if [ $# -gt 0 ]; then idx=("$@"); else idx=(1 2 3 4 5 6 7 8); fi
 
 echo "conjuntos: ${idx[*]}   hilos por conjunto: $THREADS   $LABEL $RUN"
 for k in "${idx[@]}"; do
-  read -r tag gso gam jsd th om <<< "${SETS[$((k-1))]}"
+  read -r tag gso gam jsd th om <<< "${SETS[$k]}"
   echo "  lanzando $k: $tag"
   run_set "$tag" "$gso" "$gam" "$jsd" "$th" "$om" &
 done
