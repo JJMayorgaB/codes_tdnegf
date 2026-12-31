@@ -7,7 +7,8 @@ para ver directamente sus angulos relativos y el desfase de las precesiones.
 Cada corrida es una columna:
     arriba : esfera de Bloch unitaria con los 3 vectores M_m y la estela de sus
              puntas sobre la superficie (D = driver en rojo, F = libres en azul/verde)
-    abajo  : M^x_m(t) de los 3 LMMs con un cursor en el tiempo actual
+    abajo  : M^y_i(t) (z driver) or M^x_i(t) (y driver) of the 3 LMMs, transverse to the driver axis,
+             with a cursor at the current time; i = signed distance to the driver (i = 0)
 
 Uso:
     python animation_bloch_sphere.py z_precession/output/FDF/Fm1-1/<tag>
@@ -54,7 +55,7 @@ def leer(run):
             colores.append(ROLE_COLOR['D'])
         else:
             colores.append(FREE_COLORS[k % 2]); k += 1
-    return dict(t=d['t'].to_numpy(), M=M, sites=geo['site'].to_numpy(), roles=list(geo['role']),
+    return dict(t=d['t'].to_numpy(), M=M, sites=geo['site'].to_numpy(), dist=dist.to_numpy(), comp=1 if axis == 'z' else 0, roles=list(geo['role']),
                 colors=colores, T=2 * np.pi / Omega, label=f'{axis} driver, {layout} {sep}')
 
 
@@ -114,14 +115,14 @@ def main():
 
         ax2 = fig.add_subplot(2, nc, nc + c + 1)
         lines = [ax2.plot([], [], '-', color=d['colors'][m], lw=1.4,
-                          label=rf'm={m + 1} ({d["roles"][m]})')[0] for m in range(3)]
+                          label=rf'$i={d["dist"][m]}$ ({d["roles"][m]})')[0] for m in range(3)]
         cursor = ax2.axvline(0, color='0.4', lw=0.8, ls=':')
-        amp = np.abs(d['M'][sel][:, :, 0]).max()
+        amp = 1.35 * np.abs(d['M'][sel][:, :, d['comp']]).max()      # room for the legend
         ax2.set_ylim(-1.1 * amp, 1.1 * amp if amp > 0 else 1)
-        ax2.set_xlabel(r'Time $(2\pi/\Omega)$'); ax2.set_ylabel(r'$M^x_m(t)$')
+        ax2.set_xlabel(r'Time $(2\pi/\Omega)$'); ax2.set_ylabel(rf'$M^{"xy"[d["comp"]]}_i(t)$')
         ax2.legend(loc='upper right', fontsize=11, frameon=False)
         arts.append((ax3, xs, quivers, trails, buf, ax2, lines, cursor, d))
-    fig.tight_layout()
+    fig.tight_layout(rect=(0, 0, 1, 0.94))               # room for the time above the titles
 
     def update(fi):
         i = frames[fi]
@@ -140,11 +141,11 @@ def main():
             lo = max(tt[frames[0]], tt[i] - args.window)
             w = (tt >= lo) & (tt <= tt[i])
             for m in range(3):
-                lines[m].set_data(tt[w], d['M'][w, m, 0])
+                lines[m].set_data(tt[w], d['M'][w, m, d['comp']])
             ax2.set_xlim(lo, max(lo + args.window, tt[i]))
             cursor.set_xdata([tt[i], tt[i]])
             out += lines + trails + [cursor]
-        fig.suptitle(rf'$t = {t[i] / T:.3f}\ T$', fontsize=16)
+        fig.suptitle(rf'$t = {t[i] / T:.3f}\ T$', fontsize=16, y=0.985)
         return out
 
     if args.out is not None:
