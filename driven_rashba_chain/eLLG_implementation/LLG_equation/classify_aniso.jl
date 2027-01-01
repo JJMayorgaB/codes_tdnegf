@@ -3,10 +3,12 @@
 classify_aniso.jl -- one table with the results of the eLLG scan with anisotropy (run_llg_aniso.sh):
 type of attractor, harmonics and, in FDF, difference between the two moments. One row per case.
 
-Input, for each ../<driver>_precession/<anisotropy>_anisotropy_output/<DFF|FDF>/<separation>/<tag>/K_<K>/ :
+Input, for each ../<driver>_precession/<anisotropy>_anisotropy_output/<DFF|FDF>/<separation>/<tag>/K_<K>/
+and, for the references with K = 0, ../<driver>_precession/output/<DFF|FDF>/<separation>/<tag>/ :
     spins_rot_llg.csv (rotating frame, M̄), spins_t_llg.csv (laboratory, M), params_llg.txt
-Only the cases of the scan: started from the TDNEGF+LLG run with the same K and with 3000 periods
-(any other result in the folders is counted and left out).
+Only the cases of the scan: those with the steady-state test of llg_two_moments.jl, i.e. with the line
+"state = steady|tope" in params_llg.txt (any other result in the folders is counted and left out).
+The columns state, change and periods are the ones of that line (change: last change between the two blocks).
 
 Everything is measured in the last NPER = 30 periods. Criteria (approved by Juan, 2026-12-29):
   1. attractor, from M̄, with δ_p = max_{i,α,t} |M̄_i^α(t + p T/2) - M̄_i^α(t)| and TOL = 1e-3:
@@ -41,7 +43,6 @@ const NPER        = 30
 const TOL         = 1e-3
 const NMAX        = 10
 const NHARM       = 5
-const MIN_PERIODS = 3000
 const COMP        = ("x", "y", "z")
 
 Ry(φ) = [cos(φ) 0.0 sin(φ); 0.0 1.0 0.0; -sin(φ) 0.0 cos(φ)]
@@ -51,34 +52,36 @@ struct Case
     dir::String
     ax::String; kax::String; layout::String; sep::String; tag::String; Klab::String
     p::Dict{String,Float64}
+    state::String
 end
-label(c::Case) = c.ax == "y" ? (c.layout == "DFF" ? "C2" : "C4") : (c.layout == "DFF" ? "C6" : "C8")
+label(c::Case) = "C" * string((c.ax == "y" ? 1 : 5) + (c.layout == "DFF" ? 0 : 2) + (c.Klab == "0" ? 0 : 1))
 
 "Parameters of params_llg.txt, or nothing if the run is not one of the scan."
 function read_params(path::AbstractString)
     txt = read(path, String)
-    occursin(r"^tdnegf = .*_anisotropy_output/"m, txt) || return nothing
+    st = match(r"^state = (steady|tope)   change = (\S+)   length = (\S+) periods"m, txt)
+    st === nothing && return nothing
     p = Dict{String,Float64}()
     for k in ("J_sd", "Omega", "theta", "gammaSO", "t0", "t_final", "T", "K")
         m = match(Regex("(?<!\\S)" * k * " = ([-+0-9.eE]+)"), txt)
         m === nothing && error("$path: $k not found")
         p[k] = parse(Float64, m.captures[1])
     end
-    p["periods"] = (p["t_final"] - p["t0"]) / p["T"]
-    return p["periods"] > MIN_PERIODS - 1 ? p : nothing
+    p["change"] = parse(Float64, st.captures[2]); p["periods"] = parse(Float64, st.captures[3])
+    return p, String(st.captures[1])
 end
 
 function find_cases()
     cases = Case[]; nout = 0
-    for (ax, kax) in FOLDERS
-        base = joinpath(ROOT, "$(ax)_precession", "$(kax)_anisotropy_output")
+    for (ax, kax) in (FOLDERS..., ("y", "-"), ("z", "-"))         # "-": K = 0, no anisotropy axis
+        base = joinpath(ROOT, "$(ax)_precession", kax == "-" ? "output" : "$(kax)_anisotropy_output")
         isdir(base) || continue
         for (dir, _, files) in walkdir(base)
             "params_llg.txt" in files || continue
-            p = read_params(joinpath(dir, "params_llg.txt"))
-            p === nothing && (nout += 1; continue)
-            f = splitpath(relpath(dir, base))                    # DFF/F1-2/<tag>/K_<K>
-            push!(cases, Case(dir, ax, kax, f[1], f[2], f[3], f[4][3:end], p))
+            r = read_params(joinpath(dir, "params_llg.txt"))
+            r === nothing && (nout += 1; continue)
+            f = splitpath(relpath(dir, base))                    # DFF/F1-2/<tag>/K_<K>, or DFF/F1-2/<tag> with K = 0
+            push!(cases, Case(dir, ax, kax, f[1], f[2], f[3], kax == "-" ? "0" : f[4][3:end], r...))
         end
     end
     sort!(cases; by = c -> (label(c), c.kax == "y", parse(Int, match(r"(\d+)$", c.sep).captures[1]), c.tag, c.p["K"]))
@@ -167,7 +170,7 @@ end
 
 function main()
     cases, nout = find_cases()
-    println("cases of the scan: ", length(cases), " of 864   (other results in the folders, left out: ", nout, ")")
+    println("cases of the scan: ", length(cases), " of 918   (other results in the folders, left out: ", nout, ")")
     res = Vector{Any}(undef, length(cases))
     Threads.@threads :dynamic for i in eachindex(cases)
         res[i] = try classify(cases[i]) catch e; sprint(showerror, e) end
@@ -175,12 +178,13 @@ function main()
     fnum(x) = isnan(x) ? "" : @sprintf("%.3e", x)
     out = joinpath(ROOT, "classification_aniso.csv")
     open(out, "w") do io
-        println(io, "config,driver,anisotropy,separation,tag,gammaSO,J_sd,theta_deg,Omega,K,attractor,delta_T2,delta_T,outside,nu,P_nu,mirror,",
+        println(io, "config,driver,anisotropy,separation,tag,gammaSO,J_sd,theta_deg,Omega,K,state,change,periods,attractor,delta_T2,delta_T,outside,nu,P_nu,mirror,",
                 join(["P$(i)$(a)_$n" for i in 1:2 for a in COMP for n in 0:NHARM], ","))
         for (c, r) in zip(cases, res)
             r isa String && continue
             println(io, join([label(c), c.ax, c.kax, c.sep, c.tag, @sprintf("%.6g", c.p["gammaSO"]), @sprintf("%g", c.p["J_sd"]),
-                              @sprintf("%.6g", rad2deg(c.p["theta"])), @sprintf("%g", c.p["Omega"]), c.Klab, r.att, fnum(r.d1), fnum(r.d2),
+                              @sprintf("%.6g", rad2deg(c.p["theta"])), @sprintf("%g", c.p["Omega"]), c.Klab,
+                              c.state, fnum(c.p["change"]), @sprintf("%.0f", c.p["periods"]), r.att, fnum(r.d1), fnum(r.d2),
                               fnum(r.outside), isnan(r.ν) ? "" : @sprintf("%.3f", r.ν), fnum(r.Pν), fnum(r.mir),
                               [fnum(r.har[n, q]) for q in 1:6 for n in 1:NHARM+1]...], ","))
         end
@@ -189,10 +193,11 @@ function main()
     for i in bad; println("  ERROR in ", relpath(cases[i].dir, ROOT), ": ", res[i]); end
     types = ["fixed", "T/2", "T", ["$(n)T" for n in 2:NMAX]..., "none"]
     good = [(label(c), r.att) for (c, r) in zip(cases, res) if !(r isa String)]
-    for C in ("C2", "C4", "C6", "C8")
+    for C in ("C1", "C2", "C3", "C4", "C5", "C6", "C7", "C8")
         n = [count(==((C, t)), good) for t in types]
         println("  ", C, ": ", sum(n) == 0 ? "-" : join(["$t $k" for (t, k) in zip(types, n) if k > 0], "   "))
     end
+    println("  not settled (tope): ", count(c -> c.state == "tope", cases))
     println("-> ", abspath(out), "   (", length(good), " rows)")
 end
 

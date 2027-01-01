@@ -47,6 +47,10 @@ Duracion: por defecto 100 periodos desde t0 (--periods N o --tfinal T), independ
 de la duracion de TDNEGF. Convergencia al atractor (punto fijo o ciclo limite): al final
 se comparan ventanas consecutivas de --diag-window periodos (defecto 4): promedio de M̄_i
 y amplitud RMS de su oscilacion alrededor del promedio. Si dejan de cambiar, llego.
+Steady-state test (--steady): mean, minimum and maximum of each component of M̄_i in the last
+100 periods and in the 100 periods that end 2000 periods before. If none of them changes by
+--steady-tol (1e-4) or more, the run stops (state = steady); if not, it continues 1000 periods and
+the test is repeated, up to --max-periods (state = tope). --periods is then the minimum length.
 Integrador: RK4 de paso fijo; |M̄_i| se renormaliza tras cada paso (la deriva antes
 de renormalizar se guarda como diagnostico del paso).
 
@@ -79,6 +83,7 @@ Uso:
         [--ic tdnegf|+y|-y|"x,y,z;x,y,z"]    # condicion inicial (defecto: tdnegf, o +y sin TDNEGF)
         [--t0 T] [--ton T]                   # sin TDNEGF: t0 = 0, t_on = 0
         [--periods 100 | --tfinal T]         # duracion desde t0 (defecto 100 periodos)
+        [--steady] [--max-periods 20000] [--steady-tol 1e-4]   # steady-state test, e.g. --periods 5000 --steady
         [--dt 1.0] [--dtout 2.0] [--diag-window 4] [--outdir RUTA] [--overwrite]
         [--K 0.0]                            # anisotropia -K Σ (M^z)^2 de los F; con K ≠ 0 (o con --aniso-out)
                                              # la salida va a ../y_precession/<Kaxis>_anisotropy_output/DFF/F<a>-<b>/<tag>/K_<±me±n>/
@@ -238,6 +243,22 @@ function rk4_step(m::Model, M::Vector{Float64}, t::Float64, h::Float64)
     return M .+ (h / 6) .* (k1 .+ 2 .* k2 .+ 2 .* k3 .+ k4)
 end
 
+# ---------------------------------------------------------------- steady-state test
+const STEADY_BLOCK = 100       # periods of each block
+const STEADY_GAP   = 2000      # periods between the two blocks
+const STEADY_STEP  = 1000      # periods added when the test is not passed
+
+"Largest change of the mean, minimum and maximum of each column 2:7 of traj between the block that ends at row k and the one STEADY_GAP periods before."
+function steady_change(traj::Matrix{Float64}, k::Int, T::Float64, dtout::Float64)
+    nb = round(Int, STEADY_BLOCK * T / dtout); ng = round(Int, STEADY_GAP * T / dtout)
+    d = 0.0
+    for c in 2:7
+        B = @view traj[k-nb+1:k, c]; A = @view traj[k-ng-nb+1:k-ng, c]
+        d = max(d, abs(sum(B) - sum(A)) / nb, abs(minimum(B) - minimum(A)), abs(maximum(B) - maximum(A)))
+    end
+    return d
+end
+
 # ---------------------------------------------------------------- CLI
 function parse_vec(s::AbstractString)
     v = parse.(Float64, split(strip(s), ','))
@@ -268,8 +289,9 @@ function main(args = ARGS)
     opt = Dict("--tag" => "", "--sites" => "", "--tdnegf" => "", "--ic" => "", "--t0" => "",
                "--tfinal" => "", "--periods" => "100", "--ton" => "", "--dt" => "1.0", "--dtout" => "2.0",
                "--diag-window" => "4", "--outdir" => "", "--cutoff-value" => "1e-4", "--K" => "0.0", "--Kaxis" => "z",
-               "--save-last" => "", "--axis" => "y")
+               "--save-last" => "", "--axis" => "y", "--max-periods" => "20000", "--steady-tol" => "1e-4")
     overwrite = false
+    steady = false
     aniso_out = false
     cutoff_coef = lowercase(get(ENV, "CUTOFF_COEF", "false")) in ("true", "1", "yes")
     i = 1
@@ -281,11 +303,18 @@ function main(args = ARGS)
             cutoff_coef = true; i += 1
         elseif a == "--aniso-out"
             aniso_out = true; i += 1
+        elseif a == "--steady"
+            steady = true; i += 1
         elseif haskey(opt, a) && i < length(args)
             opt[a] = args[i+1]; i += 2
         else
             error("argumento no reconocido: $a")
         end
+    end
+    if steady
+        isempty(opt["--tfinal"]) || error("--steady: use --periods (minimum) and --max-periods, not --tfinal")
+        STEADY_BLOCK + STEADY_GAP < parse(Float64, opt["--periods"]) ≤ parse(Float64, opt["--max-periods"]) ||
+            error("--steady: --periods must be larger than $(STEADY_BLOCK + STEADY_GAP) and not larger than --max-periods")
     end
     tag = opt["--tag"]; isempty(tag) && error("falta --tag")
     isempty(opt["--sites"]) && error("falta --sites a,b")
@@ -412,13 +441,17 @@ function main(args = ARGS)
     dt = parse(Float64, opt["--dt"])
     nsub = max(1, round(Int, dtout / dt)); h = dtout / nsub
     nout = floor(Int, (tf - t0) / dtout + 1e-9)
+    nmax = steady ? floor(Int, parse(Float64, opt["--max-periods"]) * T / dtout + 1e-9) : nout
+    tol = parse(Float64, opt["--steady-tol"]); state = ""; change = NaN
     @printf("LLG %s %s  %s\n  J_sd=%.3g Ω=%.4g θ=%.1f°  K=%g  t0=%.2f  t_final=%.2f (%.2f T)  h=%.3g  ic=%s\n",
             layout, sep, tag * (axis == "z" ? "   precession axis z" : ""), Jsd, Ω, rad2deg(θ), K, t0, t0 + nout * dtout, nout * dtout / T, h, ic)
     MbD = [0.0, cos(θ), sin(θ)]
     M = vcat(Mb0[1], Mb0[2])
-    traj = zeros(nout + 1, 7); traj[1, 1] = t0; traj[1, 2:7] = M
+    buf = Matrix{Float64}(undef, nmax + 1, 7); buf[1, 1] = t0; buf[1, 2:7] = M
     drift = 0.0; t1 = time()
-    for k in 1:nout
+    k = 0
+    while k < nout
+        k += 1
         for q in 1:nsub
             M = rk4_step(model, M, t0 + (k - 1) * dtout + (q - 1) * h, h)
             for p in 0:1
@@ -426,8 +459,15 @@ function main(args = ARGS)
                 M[3p+1:3p+3] ./= nr
             end
         end
-        traj[k+1, 1] = t0 + k * dtout; traj[k+1, 2:7] = M
+        buf[k+1, 1] = t0 + k * dtout; buf[k+1, 2:7] = M
+        if steady && k == nout                                      # end of the run: is it steady?
+            change = steady_change(buf, k + 1, T, dtout)
+            state = change < tol ? "steady" : "tope"
+            @printf("  steady-state test at %.0f periods: change = %.2e\n", nout * dtout / T, change); flush(stdout)
+            state == "tope" && (nout = min(nmax, nout + round(Int, STEADY_STEP * T / dtout)))
+        end
     end
+    traj = @view buf[1:nout+1, :]
     @printf("  %.1f s   deriva de |M̄| por paso (antes de renormalizar): %.1e\n", time() - t1, drift)
 
     # ---- convergencia al atractor: ventanas consecutivas de W periodos al final
@@ -435,6 +475,8 @@ function main(args = ARGS)
     kW = round(Int, W * T / dtout)
     nwin = min(3, nout ÷ max(kW, 1))
     diaglines = String[]
+    steady && push!(diaglines, @sprintf("steady-state test: blocks of %d periods, %d periods apart, tolerance %g, from %s to %s periods\nstate = %s   change = %.3e   length = %.2f periods",
+                                        STEADY_BLOCK, STEADY_GAP, tol, opt["--periods"], opt["--max-periods"], state, change, nout * dtout / T))
     if nwin ≥ 2
         push!(diaglines, @sprintf("convergencia: ventanas de %g periodos al final (la ultima es [t_f - %gT, t_f])", W, W))
         for p in 1:2
